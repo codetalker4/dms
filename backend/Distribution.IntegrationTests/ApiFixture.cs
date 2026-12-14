@@ -18,7 +18,7 @@ public sealed class PostgresCollection : ICollectionFixture<ApiFixture>;
 public sealed class ApiFixture : IAsyncLifetime
 {
     private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder()
-        .WithImage("postgres:17-alpine")
+        .WithImage("postgres:19.0-alpine3.25")
         .WithDatabase("distribution_tests")
         .WithUsername("test")
         .WithPassword("test")
