@@ -1,0 +1,12 @@
+.env
+.tools/
+**/bin/
+**/obj/
+**/.gradle/
+**/build/
+.idea/
+.vs/
+*.user
+local.properties
+*.jks
+*.keystore
