@@ -1,0 +1,50 @@
+using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
+
+namespace Distribution.Api;
+
+public class DistributionDb(DbContextOptions<DistributionDb> options):IdentityDbContext<AppUser,AppRole,Guid>(options)
+{
+    public DbSet<Permission> Permissions=>Set<Permission>(); public DbSet<RolePermission> RolePermissions=>Set<RolePermission>();
+    public DbSet<RefreshToken> RefreshTokens=>Set<RefreshToken>(); public DbSet<Store> Stores=>Set<Store>();
+    public DbSet<Product> Products=>Set<Product>(); public DbSet<ProductStockHistory> ProductStockHistory=>Set<ProductStockHistory>();
+    public DbSet<ProductPriceHistory> ProductPriceHistory=>Set<ProductPriceHistory>(); public DbSet<StoreProductPrice> StoreProductPrices=>Set<StoreProductPrice>();
+    public DbSet<DeliveryAllocation> DeliveryAllocations=>Set<DeliveryAllocation>(); public DbSet<AllocationStop> AllocationStops=>Set<AllocationStop>(); public DbSet<AllocationItem> AllocationItems=>Set<AllocationItem>();
+    protected override void OnModelCreating(ModelBuilder b)
+    {
+        base.OnModelCreating(b);
+        b.Entity<AppUser>().ToTable("users"); b.Entity<AppRole>().ToTable("roles");
+        b.Entity<Microsoft.AspNetCore.Identity.IdentityUserRole<Guid>>().ToTable("user_roles");
+        b.Entity<Microsoft.AspNetCore.Identity.IdentityUserClaim<Guid>>().ToTable("user_claims");
+        b.Entity<Microsoft.AspNetCore.Identity.IdentityUserLogin<Guid>>().ToTable("user_logins");
+        b.Entity<Microsoft.AspNetCore.Identity.IdentityRoleClaim<Guid>>().ToTable("role_claims");
+        b.Entity<Microsoft.AspNetCore.Identity.IdentityUserToken<Guid>>().ToTable("user_tokens");
+        b.Entity<Permission>().ToTable("permissions").HasIndex(x=>x.Code).IsUnique();
+        b.Entity<RolePermission>().ToTable("role_permissions").HasKey(x=>new{x.RoleId,x.PermissionId});
+        b.Entity<RolePermission>().HasOne(x=>x.Permission).WithMany().HasForeignKey(x=>x.PermissionId);
+        b.Entity<RefreshToken>().ToTable("refresh_tokens").HasIndex(x=>x.TokenHash).IsUnique();
+        b.Entity<RefreshToken>().HasIndex(x=>x.FamilyId);
+        b.Entity<Store>().ToTable("stores").HasIndex(x=>x.PhoneNumber);
+        b.Entity<Store>().HasIndex(x=>x.Name); b.Entity<Store>().HasIndex(x=>new{x.Latitude,x.Longitude});
+        b.Entity<Product>().ToTable("products").HasIndex(x=>x.Sku).IsUnique();
+        b.Entity<Product>().Property(x=>x.Sku).Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Throw);
+        b.Entity<Product>().Property(x=>x.RowVersion).IsRowVersion();
+        b.Entity<Product>().Property(x=>x.DefaultPrice).HasColumnType("numeric(12,2)");
+        b.Entity<ProductStockHistory>().ToTable("product_stock_history").HasIndex(x=>new{x.ProductId,x.CreatedAt});
+        b.Entity<ProductPriceHistory>().ToTable("product_price_history").HasIndex(x=>new{x.ProductId,x.ChangedAt});
+        b.Entity<ProductPriceHistory>().Property(x=>x.OldPrice).HasColumnType("numeric(12,2)");
+        b.Entity<ProductPriceHistory>().Property(x=>x.NewPrice).HasColumnType("numeric(12,2)");
+        b.Entity<StoreProductPrice>().ToTable("store_product_prices").HasIndex(x=>new{x.StoreId,x.ProductId}).IsUnique();
+        b.Entity<StoreProductPrice>().Property(x=>x.Price).HasColumnType("numeric(12,2)");
+        b.Entity<DeliveryAllocation>().ToTable("delivery_allocations").HasMany(x=>x.Stops).WithOne().HasForeignKey(x=>x.AllocationId);
+        b.Entity<AllocationStop>().ToTable("allocation_stops").HasIndex(x=>new{x.AllocationId,x.StoreId}).IsUnique();
+        b.Entity<AllocationStop>().HasMany(x=>x.Items).WithOne().HasForeignKey(x=>x.StopId);
+        b.Entity<AllocationItem>().ToTable("allocation_items").HasIndex(x=>new{x.StopId,x.ProductId}).IsUnique();
+        b.Entity<AllocationItem>().Property(x=>x.DefaultPriceSnapshot).HasColumnType("numeric(12,2)");
+        b.Entity<AllocationItem>().Property(x=>x.UnitPrice).HasColumnType("numeric(12,2)");
+        b.Entity<Store>().Property(x=>x.SizeCategory).HasConversion<string>();
+        b.Entity<ProductStockHistory>().Property(x=>x.ChangeType).HasConversion<string>();
+        b.Entity<DeliveryAllocation>().Property(x=>x.Status).HasConversion<string>();
+    }
+}

@@ -1,0 +1,102 @@
+using System.Security.Claims;
+using Microsoft.EntityFrameworkCore;
+
+namespace Distribution.Api;
+
+public static class AllocationEndpoints
+{
+    public record ItemInput(Guid ProductId,int Quantity,decimal? UnitPrice,bool SaveAsStorePrice);
+    public record StopInput(Guid StoreId,int Sequence,List<ItemInput> Items);
+    public record AllocationInput(Guid DeliveryExecutiveId,DateOnly DeliveryDate,string? Notes,List<StopInput> Stops);
+    public static void Map(WebApplication app)
+    {
+        var g=app.MapGroup("/api/v1/allocations");
+        g.MapPost("/",async(AllocationInput x,ClaimsPrincipal user,DistributionDb db)=>{
+            await using var tx=await db.Database.BeginTransactionAsync();
+            var allocation=await Build(x,Api.UserId(user),db);
+            db.DeliveryAllocations.Add(allocation);await db.SaveChangesAsync();await tx.CommitAsync();
+            return Results.Created($"/api/v1/allocations/{allocation.Id}",allocation);
+        }).RequireAuthorization(Permissions.AllocationsCreate);
+        g.MapGet("/",async(DateOnly? date,Guid? executiveId,AllocationStatus? status,DistributionDb db,int page=1,int pageSize=20)=>{
+            var q=db.DeliveryAllocations.AsNoTracking().AsQueryable();if(date.HasValue)q=q.Where(a=>a.DeliveryDate==date.Value);if(executiveId.HasValue)q=q.Where(a=>a.DeliveryExecutiveId==executiveId.Value);if(status.HasValue)q=q.Where(a=>a.Status==status.Value);
+            var (pg,size)=Api.Paging(page,pageSize);var count=await q.CountAsync();var items=await q.OrderByDescending(a=>a.DeliveryDate).Skip((pg-1)*size).Take(size).ToListAsync();return Results.Ok(Api.Page(items,pg,size,count));
+        }).RequireAuthorization(Permissions.AllocationsRead);
+        g.MapGet("/{id:guid}",async(Guid id,DistributionDb db)=>await db.DeliveryAllocations.AsNoTracking().Include(a=>a.Stops).ThenInclude(s=>s.Items).SingleOrDefaultAsync(a=>a.Id==id) is { } a?Results.Ok(a):Results.NotFound()).RequireAuthorization(Permissions.AllocationsRead);
+        g.MapPut("/{id:guid}",async(Guid id,AllocationInput x,ClaimsPrincipal user,DistributionDb db)=>{
+            await using var tx=await db.Database.BeginTransactionAsync();
+            var current=await db.DeliveryAllocations.Include(a=>a.Stops).ThenInclude(s=>s.Items).SingleOrDefaultAsync(a=>a.Id==id);
+            Api.Check(current!=null,"Allocation not found",404);Api.Check(current!.Status==AllocationStatus.Draft,"Only drafts can be edited",409);
+            var next=await Build(x,Api.UserId(user),db);
+            db.AllocationItems.RemoveRange(current.Stops.SelectMany(s=>s.Items));db.AllocationStops.RemoveRange(current.Stops);
+            await db.SaveChangesAsync();
+            current.DeliveryExecutiveId=next.DeliveryExecutiveId;current.DeliveryDate=next.DeliveryDate;current.Notes=next.Notes;
+            current.Stops=next.Stops;current.UpdatedAt=DateTime.UtcNow;current.UpdatedBy=Api.UserId(user);
+            await db.SaveChangesAsync();await tx.CommitAsync();return Results.Ok(current);
+        }).RequireAuthorization(Permissions.AllocationsUpdate);
+        g.MapGet("/pricing-preview",async(Guid storeId,Guid productId,DistributionDb db)=>{
+            var p=await db.Products.FindAsync(productId);Api.Check(p!=null,"Product not found",404);
+            var standing=await db.StoreProductPrices.Where(x=>x.StoreId==storeId&&x.ProductId==productId).Select(x=>(decimal?)x.Price).SingleOrDefaultAsync();
+            return Results.Ok(new{defaultPrice=p!.DefaultPrice,storePrice=standing,effectivePrice=PriceResolver.Resolve(p.DefaultPrice,standing,null)});
+        }).RequireAuthorization(Permissions.AllocationsCreate);
+        g.MapPost("/{id:guid}/assign",async(Guid id,ClaimsPrincipal user,DistributionDb db)=>{
+            await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            var allocation=await db.DeliveryAllocations.Include(a=>a.Stops).ThenInclude(s=>s.Items).SingleOrDefaultAsync(a=>a.Id==id);
+            Api.Check(allocation!=null,"Allocation not found",404);Api.Check(allocation!.Status==AllocationStatus.Draft,"Only drafts can be assigned",409);
+            var stopIds=allocation.Stops.Select(s=>s.StoreId).ToArray();
+            Api.Check(await db.Stores.CountAsync(s=>stopIds.Contains(s.Id)&&s.IsActive)==stopIds.Length,"Allocation contains an inactive store",409);
+            var totals=allocation.Stops.SelectMany(s=>s.Items).GroupBy(i=>i.ProductId).ToDictionary(g=>g.Key,g=>g.Sum(i=>i.Quantity));
+            var ids=totals.Keys.OrderBy(x=>x).ToArray();
+            // PostgreSQL row locks serialize competing assignments for the same SKUs.
+            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM products WHERE id = ANY({ids}) ORDER BY id FOR UPDATE");
+            var products=await db.Products.Where(p=>ids.Contains(p.Id)).ToDictionaryAsync(p=>p.Id);
+            var shortfalls=totals.Where(t=>!products.ContainsKey(t.Key)||!products[t.Key].IsActive||products[t.Key].QuantityOnHand<t.Value)
+                .Select(t=>new{sku=products.TryGetValue(t.Key,out var p)?p.Sku:t.Key.ToString(),requested=t.Value,available=p?.QuantityOnHand??0}).ToList();
+            if(shortfalls.Count>0)throw new ApiError(409,"Insufficient stock",new(){["shortfalls"]=shortfalls});
+            foreach(var t in totals) {var p=products[t.Key];p.QuantityOnHand-=t.Value;p.UpdatedAt=DateTime.UtcNow;p.UpdatedBy=Api.UserId(user);db.ProductStockHistory.Add(new ProductStockHistory{ProductId=p.Id,ChangeType=StockChangeType.Allocation,QuantityDelta=-t.Value,QuantityAfter=p.QuantityOnHand,ReferenceType="DeliveryAllocation",ReferenceId=id,CreatedBy=Api.UserId(user)});}
+            allocation.Status=AllocationStatus.Assigned;allocation.AssignedAt=DateTime.UtcNow;allocation.UpdatedAt=DateTime.UtcNow;allocation.UpdatedBy=Api.UserId(user);
+            await db.SaveChangesAsync();await tx.CommitAsync();return Results.Ok(allocation);
+        }).RequireAuthorization(Permissions.AllocationsUpdate);
+        g.MapPost("/{id:guid}/cancel",async(Guid id,ClaimsPrincipal user,DistributionDb db)=>{
+            await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            var allocation=await db.DeliveryAllocations.Include(a=>a.Stops).ThenInclude(s=>s.Items).SingleOrDefaultAsync(a=>a.Id==id);
+            Api.Check(allocation!=null,"Allocation not found",404);Api.Check(allocation!.Status!=AllocationStatus.Cancelled,"Already cancelled",409);
+            if(allocation.Status==AllocationStatus.Assigned){
+                var totals=allocation.Stops.SelectMany(s=>s.Items).GroupBy(i=>i.ProductId).ToDictionary(g=>g.Key,g=>g.Sum(i=>i.Quantity));
+                var ids=totals.Keys.OrderBy(x=>x).ToArray();await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM products WHERE id = ANY({ids}) ORDER BY id FOR UPDATE");
+                var products=await db.Products.Where(p=>ids.Contains(p.Id)).ToDictionaryAsync(p=>p.Id);
+                foreach(var t in totals){var p=products[t.Key];p.QuantityOnHand+=t.Value;p.UpdatedAt=DateTime.UtcNow;p.UpdatedBy=Api.UserId(user);db.ProductStockHistory.Add(new ProductStockHistory{ProductId=p.Id,ChangeType=StockChangeType.AllocationReversal,QuantityDelta=t.Value,QuantityAfter=p.QuantityOnHand,ReferenceType="DeliveryAllocation",ReferenceId=id,CreatedBy=Api.UserId(user)});}
+            }
+            allocation.Status=AllocationStatus.Cancelled;allocation.CancelledAt=DateTime.UtcNow;allocation.UpdatedAt=DateTime.UtcNow;allocation.UpdatedBy=Api.UserId(user);
+            await db.SaveChangesAsync();await tx.CommitAsync();return Results.Ok(allocation);
+        }).RequireAuthorization(Permissions.AllocationsUpdate);
+        var own=app.MapGroup("/api/v1/me/allocations").RequireAuthorization(Permissions.AllocationsReadOwn);
+        own.MapGet("/",async(ClaimsPrincipal user,DistributionDb db,int page=1,int pageSize=20)=>{
+            var uid=Api.UserId(user);var q=db.DeliveryAllocations.AsNoTracking().Where(a=>a.DeliveryExecutiveId==uid&&a.Status==AllocationStatus.Assigned);
+            var (pg,size)=Api.Paging(page,pageSize);var count=await q.CountAsync();var items=await q.OrderByDescending(a=>a.DeliveryDate).Skip((pg-1)*size).Take(size).ToListAsync();return Results.Ok(Api.Page(items,pg,size,count));
+        });
+        own.MapGet("/{id:guid}",async(Guid id,ClaimsPrincipal user,DistributionDb db)=>await db.DeliveryAllocations.AsNoTracking().Include(a=>a.Stops).ThenInclude(s=>s.Items).SingleOrDefaultAsync(a=>a.Id==id&&a.DeliveryExecutiveId==Api.UserId(user)&&a.Status==AllocationStatus.Assigned) is { } a?Results.Ok(a):Results.NotFound());
+    }
+    private static async Task<DeliveryAllocation> Build(AllocationInput x,Guid actor,DistributionDb db)
+    {
+        Api.Check(x.DeliveryDate>=DateOnly.FromDateTime(DateTime.UtcNow)&&x.Stops is {Count:>0}&&x.Stops.Select(s=>s.StoreId).Distinct().Count()==x.Stops.Count&&x.Stops.Select(s=>s.Sequence).Distinct().Count()==x.Stops.Count,"Invalid date or stops");
+        var executive=await db.Users.FindAsync(x.DeliveryExecutiveId);
+        var eligible=await (from ur in db.UserRoles join rp in db.RolePermissions on ur.RoleId equals rp.RoleId join p in db.Permissions on rp.PermissionId equals p.Id where ur.UserId==x.DeliveryExecutiveId&&p.Code==Permissions.AllocationsReadOwn select ur.UserId).AnyAsync();
+        Api.Check(executive is {IsActive:true}&&eligible,"Invalid executive");
+        var allocation=new DeliveryAllocation{DeliveryExecutiveId=x.DeliveryExecutiveId,DeliveryDate=x.DeliveryDate,Notes=x.Notes,CreatedBy=actor};
+        foreach(var stop in x.Stops){
+            Api.Check(stop.Sequence>0&&stop.Items is {Count:>0}&&stop.Items.Select(i=>i.ProductId).Distinct().Count()==stop.Items.Count,"Invalid stop or duplicate product");
+            Api.Check(await db.Stores.AnyAsync(s=>s.Id==stop.StoreId&&s.IsActive),"Store inactive or missing");
+            var row=new AllocationStop{StoreId=stop.StoreId,Sequence=stop.Sequence};
+            foreach(var input in stop.Items){
+                Api.Check(input.Quantity>0&&(!input.UnitPrice.HasValue||Api.Money(input.UnitPrice.Value)),"Invalid quantity or price");
+                var product=await db.Products.AsNoTracking().SingleOrDefaultAsync(p=>p.Id==input.ProductId&&p.IsActive);Api.Check(product!=null,"Product inactive or missing");
+                var standing=await db.StoreProductPrices.SingleOrDefaultAsync(p=>p.StoreId==stop.StoreId&&p.ProductId==input.ProductId);
+                var price=PriceResolver.Resolve(product!.DefaultPrice,standing?.Price,input.UnitPrice);Api.Check(Api.Money(price),"Invalid resolved price");
+                row.Items.Add(new AllocationItem{ProductId=input.ProductId,Quantity=input.Quantity,DefaultPriceSnapshot=product.DefaultPrice,UnitPrice=price,IsPriceOverridden=price!=product.DefaultPrice});
+                if(input.SaveAsStorePrice){if(standing==null)db.StoreProductPrices.Add(new StoreProductPrice{StoreId=stop.StoreId,ProductId=input.ProductId,Price=price,UpdatedBy=actor});else{standing.Price=price;standing.UpdatedBy=actor;standing.UpdatedAt=DateTime.UtcNow;}}
+            }
+            allocation.Stops.Add(row);
+        }
+        return allocation;
+    }
+}
