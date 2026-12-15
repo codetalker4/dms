@@ -1,5 +1,5 @@
 param(
-    [string]$ApiBase = 'http://localhost:8080',
+    [string]$ApiBase = 'http://localhost:5080',
     [string]$ManagerUsername = $env:SEED_MANAGER_USERNAME,
     [string]$ManagerPassword = $env:SEED_MANAGER_PASSWORD,
     [string]$ExecutivePassword

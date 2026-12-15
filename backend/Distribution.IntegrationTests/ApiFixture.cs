@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Testcontainers.PostgreSql;
+using Npgsql;
 using Xunit;
 
 namespace Distribution.IntegrationTests;
@@ -17,12 +17,8 @@ public sealed class PostgresCollection : ICollectionFixture<ApiFixture>;
 
 public sealed class ApiFixture : IAsyncLifetime
 {
-    private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder()
-        .WithImage("postgres:19.0-alpine3.25")
-        .WithDatabase("distribution_tests")
-        .WithUsername("test")
-        .WithPassword("test")
-        .Build();
+    private string? _databaseName;
+    private string? _serverConnection;
     private TestApp? _app;
     public HttpClient Manager { get; private set; } = null!;
     public HttpClient Executive { get; private set; } = null!;
@@ -32,8 +28,20 @@ public sealed class ApiFixture : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        await _postgres.StartAsync();
-        _app = new TestApp(_postgres.GetConnectionString());
+        _serverConnection = Environment.GetEnvironmentVariable("TEST_DB_CONNECTION")
+            ?? new ConfigurationBuilder().AddUserSecrets<Program>().Build().GetConnectionString("Test");
+        if(string.IsNullOrWhiteSpace(_serverConnection))
+            throw new InvalidOperationException("TEST_DB_CONNECTION is not set. Set it to Host=localhost;Port=5432;Username=distribution_app;Password=... without a Database value, or set ConnectionStrings:Test in API user-secrets.");
+        var builder = new NpgsqlConnectionStringBuilder(_serverConnection);
+        builder.Database = "postgres";
+        await using (var admin = new NpgsqlConnection(builder.ConnectionString)) {
+            await admin.OpenAsync();
+            _databaseName = "distribution_test_" + Guid.NewGuid().ToString("N");
+            await using var create = new NpgsqlCommand($"CREATE DATABASE {_databaseName}",admin);
+            await create.ExecuteNonQueryAsync();
+        }
+        builder.Database = _databaseName;
+        _app = new TestApp(builder.ConnectionString);
         Anonymous = _app.CreateClient();
         Manager = _app.CreateClient();
         var login = await Anonymous.PostAsJsonAsync("/api/v1/auth/login", new { userName = "testmanager", password = "ManagerPass123!" });
@@ -52,7 +60,13 @@ public sealed class ApiFixture : IAsyncLifetime
     public async Task DisposeAsync()
     {
         Manager?.Dispose(); Executive?.Dispose(); Anonymous?.Dispose(); _app?.Dispose();
-        await _postgres.DisposeAsync();
+        if(_databaseName is not null && _serverConnection is not null) {
+            var builder = new NpgsqlConnectionStringBuilder(_serverConnection) { Database = "postgres" };
+            await using var admin = new NpgsqlConnection(builder.ConnectionString);
+            await admin.OpenAsync();
+            await using var drop = new NpgsqlCommand($"DROP DATABASE IF EXISTS {_databaseName} WITH (FORCE)",admin);
+            await drop.ExecuteNonQueryAsync();
+        }
     }
 
     public static async Task<JsonNode> Json(HttpResponseMessage response)

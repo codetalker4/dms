@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -6,6 +8,10 @@ plugins {
     id("com.google.dagger.hilt.android")
     id("org.jetbrains.kotlin.kapt")
 }
+
+val localProperties = Properties()
+val localPropertiesFile = rootProject.file("local.properties")
+if (localPropertiesFile.exists()) localPropertiesFile.inputStream().use { localProperties.load(it) }
 
 android {
     namespace = "com.distribution.mobile"
@@ -19,7 +25,12 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
-        debug { buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:8080/\"") }
+        debug {
+            val url = providers.gradleProperty("api.baseUrl").orNull
+                ?: localProperties.getProperty("api.baseUrl")
+                ?: "http://10.0.2.2:5080/"
+            buildConfigField("String", "API_BASE_URL", "\"$url\"")
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
