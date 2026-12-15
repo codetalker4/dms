@@ -1,4 +1,5 @@
 .env
+*.dump
 .tools/
 **/bin/
 **/obj/

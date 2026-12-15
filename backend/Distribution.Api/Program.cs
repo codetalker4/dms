@@ -18,12 +18,13 @@ public partial class Program
 {
     public static async Task Main(string[] args)
     {
-        var b=WebApplication.CreateBuilder(args);
+        var migrateAndExit=args.Contains("--migrate-and-exit",StringComparer.Ordinal);
+        var b=WebApplication.CreateBuilder(args.Where(a=>a!="--migrate-and-exit").ToArray());
         var key=b.Configuration["Jwt:SigningKey"] ?? throw new InvalidOperationException("Jwt:SigningKey is required");
         if (Encoding.UTF8.GetByteCount(key)<32||key.StartsWith("replace-with-",StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Set a private JWT signing key of at least 32 bytes");
         var issuer=b.Configuration["Jwt:Issuer"] ?? throw new InvalidOperationException("Jwt:Issuer is required");
         var audience=b.Configuration["Jwt:Audience"] ?? throw new InvalidOperationException("Jwt:Audience is required");
-        b.Services.AddDbContext<DistributionDb>(o=>o.UseNpgsql(b.Configuration.GetConnectionString("Distribution") ?? throw new InvalidOperationException("ConnectionStrings:Distribution is required")).UseSnakeCaseNamingConvention());
+        b.Services.AddDbContext<DistributionDb>(o=>o.UseNpgsql(b.Configuration.GetConnectionString("Distribution") ?? throw new InvalidOperationException("ConnectionStrings:Distribution is required"), npgsql=>npgsql.EnableRetryOnFailure(maxRetryCount:3,maxRetryDelay:TimeSpan.FromSeconds(2),errorCodesToAdd:null)).UseSnakeCaseNamingConvention());
         b.Services.AddIdentityCore<AppUser>(o=>{o.Password.RequiredLength=8;o.Lockout.DefaultLockoutTimeSpan=TimeSpan.FromMinutes(15);o.Lockout.MaxFailedAccessAttempts=5;o.Lockout.AllowedForNewUsers=true;o.User.RequireUniqueEmail=false;})
             .AddRoles<AppRole>().AddEntityFrameworkStores<DistributionDb>().AddSignInManager().AddDefaultTokenProviders();
         b.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o=>{
@@ -54,16 +55,32 @@ public partial class Program
             if(err is ApiError ae && ae.Extra is not null) foreach(var x in ae.Extra) pd.Extensions[x.Key]=x.Value;
             await c.Response.WriteAsJsonAsync(pd);
         }));
-        if(!app.Environment.IsDevelopment()){app.UseHsts();app.UseHttpsRedirection();}
+        if(!app.Environment.IsDevelopment()){
+            app.UseHsts();
+            if(!string.IsNullOrWhiteSpace(app.Configuration["ASPNETCORE_HTTPS_PORT"]) || !string.IsNullOrWhiteSpace(app.Configuration["HTTPS_PORT"])) app.UseHttpsRedirection();
+        }
         if(app.Environment.IsDevelopment()){app.UseSwagger();app.UseSwaggerUI();}
         app.UseRateLimiter();app.UseAuthentication();app.UseAuthorization();
         app.MapGet("/health",()=>Results.Ok(new{status="ok"}));
-        await using(var scope=app.Services.CreateAsyncScope()) {
-            var db=scope.ServiceProvider.GetRequiredService<DistributionDb>(); await db.Database.MigrateAsync();
-            await Seed.Run(db,scope.ServiceProvider.GetRequiredService<RoleManager<AppRole>>(),scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>(),b.Configuration);
+        if(app.Environment.IsDevelopment() && app.Configuration.GetValue<bool>("Database:MigrateOnStartup")) {
+            try {
+                await using var scope=app.Services.CreateAsyncScope();
+                var db=scope.ServiceProvider.GetRequiredService<DistributionDb>();
+                await db.Database.MigrateAsync();
+                await Seed.Run(db,scope.ServiceProvider.GetRequiredService<RoleManager<AppRole>>(),scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>(),app.Configuration);
+                app.Logger.LogInformation("Database migrations and seed completed");
+            } catch(NpgsqlException ex) {
+                var cs=new NpgsqlConnectionStringBuilder(app.Configuration.GetConnectionString("Distribution"));
+                app.Logger.LogCritical(ex,"Cannot connect to PostgreSQL at {Host}:{Port}. Is the service running?",cs.Host,cs.Port);
+                throw;
+            } catch(Exception ex) {
+                app.Logger.LogCritical(ex,"Database migration or seed failed");
+                throw;
+            }
         }
         AuthEndpoints.Map(app,issuer,audience,key);
         StoreEndpoints.Map(app); ProductEndpoints.Map(app); ReportEndpoints.Map(app); AllocationEndpoints.Map(app);
+        if(migrateAndExit) return;
         await app.RunAsync();
     }
 }
