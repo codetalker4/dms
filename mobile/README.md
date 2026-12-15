@@ -1,6 +1,6 @@
 # Distribution Android app
 
-Open `mobile/` in Android Studio with JDK 17 and Android SDK 35 installed. Sync Gradle, then run `app` on an emulator. Start the backend with `dotnet run --project backend/Distribution.Api --urls http://localhost:8080` from the repository root. The debug API URL is `http://10.0.2.2:8080/`, matching that port. A release build requires `-PapiBaseUrl=https://your-host/`. Tokens are encrypted with an Android Keystore key and persisted in DataStore; backup is disabled.
+Open `mobile/` in Android Studio with JDK 17 and Android SDK 35 installed. Sync Gradle, then run `app` on an emulator. Start the backend with `scripts/run-api` from the repository root. Debug defaults to `http://10.0.2.2:5080/`; override it with `-Papi.baseUrl=...` or `mobile/local.properties` for a physical device. A release build requires `-PapiBaseUrl=https://your-host/`. Tokens are encrypted with an Android Keystore key and persisted in DataStore; backup is disabled.
 
 Run `./gradlew test assembleDebug` on macOS/Linux or `gradlew.bat test assembleDebug` on Windows. The wrapper scripts and JAR are included. Workspace-local JDK 17 and Android SDK 35 were used to compile and package `app/build/outputs/apk/debug/app-debug.apk`. Two allocation and money serialization unit tests passed in both debug and release test variants. No emulator or device test was run.
 

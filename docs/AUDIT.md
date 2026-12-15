@@ -7,11 +7,11 @@ Inspected `../nutreat-dotnet` on 2026-12-14. It is read-only reference material.
 - `api/Nutreat.Api.csproj` targets .NET 10 and uses Npgsql 10.0.0 and Dapper 2.1.66. `api/Program.cs` is a single-file minimal API with cookie authentication, role checks, store registration, products, visits, routes, and reports.
 - `db/001_init.sql` creates a `nutreat` schema with accounts, products, stores, visits, ledger, routes, and audit tables. It includes append-only triggers for posted visits and a posting guard.
 - `web/` is an Angular 21 application. There is no Kotlin or Android project.
-- `compose.yaml` runs PostgreSQL 17 and the API/web container. The README and TEST_STATUS explicitly state that .NET compilation and database integration were not run.
+- The reference runs PostgreSQL 17 alongside its API and web application. Its README and TEST_STATUS state that .NET compilation and database integration were not run.
 
 ## Reuse
 
-- Reuse the minimal API style, local PostgreSQL Compose pattern, and the concept of database-enforced immutability.
+- Reuse the minimal API style and the concept of database-enforced immutability.
 - Reuse the idea of atomic stock/accounting writes, but implement the workflow's separate inventory and allocation model.
 - PostgreSQL 17 is a sound baseline for local development.
 
@@ -27,4 +27,4 @@ Inspected `../nutreat-dotnet` on 2026-12-14. It is read-only reference material.
 
 ## Local tool audit
 
-`dotnet --info` reports no installed SDK (only .NET 3.1/6 runtimes). `docker`, `java`, and `gradle` were not found on PATH. The reference's .NET 10 target is therefore a source target until tooling is installed.
+At the initial audit, the host lacked the .NET SDK, Java, and Gradle on PATH. Workspace-local build tools were installed later.

@@ -32,6 +32,7 @@ public sealed class ApiFixture : IAsyncLifetime
             ?? new ConfigurationBuilder().AddUserSecrets<Program>().Build().GetConnectionString("Test");
         if(string.IsNullOrWhiteSpace(_serverConnection))
             throw new InvalidOperationException("TEST_DB_CONNECTION is not set. Set it to Host=localhost;Port=5432;Username=distribution_app;Password=... without a Database value, or set ConnectionStrings:Test in API user-secrets.");
+        try {
         var builder = new NpgsqlConnectionStringBuilder(_serverConnection);
         builder.Database = "postgres";
         await using (var admin = new NpgsqlConnection(builder.ConnectionString)) {
@@ -55,6 +56,10 @@ public sealed class ApiFixture : IAsyncLifetime
         login.EnsureSuccessStatusCode();
         Executive = _app.CreateClient();
         Executive.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", (await Json(login))["accessToken"]!.GetValue<string>());
+        } catch {
+            await DisposeAsync();
+            throw;
+        }
     }
 
     public async Task DisposeAsync()
@@ -66,6 +71,7 @@ public sealed class ApiFixture : IAsyncLifetime
             await admin.OpenAsync();
             await using var drop = new NpgsqlCommand($"DROP DATABASE IF EXISTS {_databaseName} WITH (FORCE)",admin);
             await drop.ExecuteNonQueryAsync();
+            _databaseName = null;
         }
     }
 

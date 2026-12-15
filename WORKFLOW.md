@@ -16,7 +16,7 @@
 3. **Work phase by phase.** Finish each phase's acceptance criteria before moving on. Commit at the end of every phase with a clear message (e.g. `feat(stores): add store creation API and mobile screens`).
 4. **Don't stop to ask unless blocked.** Where this document is ambiguous, use the stated default in [Section 14 (Assumptions and Open Questions)](#14-assumptions-and-open-questions), record the decision in `docs/DECISIONS.md`, and continue.
 5. **Server is the source of truth for authorization.** Hiding a button in the app is UX, not security. Every protected endpoint must enforce its policy server-side.
-6. **Everything must run locally** with one documented command sequence (Docker Compose for Postgres, `dotnet run` for the API, Android Studio / Gradle for the app).
+6. **Everything must run locally** with native PostgreSQL, `dotnet run` for the API, and Android Studio / Gradle for the app.
 
 ---
 
@@ -52,12 +52,12 @@ More roles will be added later (e.g. Warehouse Staff, Accountant, Regional Manag
 ### 2.1 Backend
 - **Runtime:** the **latest stable .NET SDK installed** on the machine (check `dotnet --list-sdks`; target the matching `net*` TFM, preferring the latest LTS if there's a choice). Record the choice in `docs/DECISIONS.md`.
 - **Framework:** ASP.NET Core Web API (controllers or minimal APIs; pick one and be consistent. Check what `nutreat-dotnet` used and keep it unless it's clearly poor).
-- **Database:** PostgreSQL (latest stable via Docker image) with **EF Core + Npgsql**. Use code-first migrations.
+- **Database:** Native PostgreSQL (version 16 or newer) with **EF Core + Npgsql**. Use code-first migrations.
 - **Auth:** ASP.NET Core Identity (Guid keys) for user/password storage + **JWT access tokens** + **rotating refresh tokens**.
 - **Validation:** FluentValidation (or DataAnnotations if the reference repo already uses them consistently).
 - **Docs:** Swagger/OpenAPI in Development.
 - **Logging:** Serilog or built-in `ILogger` with structured logs.
-- **Testing:** xUnit + Testcontainers (PostgreSQL) for integration tests.
+- **Testing:** xUnit + a native PostgreSQL test database for integration tests.
 
 ### 2.2 Mobile
 - **Platform:** native **Android** in **Kotlin**. (iOS is out of scope.)
@@ -92,7 +92,7 @@ Work in the current repo. Suggested structure (adapt to what is sensible after t
 │   ├── AUDIT.md                 ← Phase 0 output
 │   ├── DECISIONS.md             ← running log of assumptions/decisions
 │   └── API.md                   ← endpoint summary (generated or hand-written)
-├── docker-compose.yml           ← postgres (+ optional pgadmin)
+├── scripts/db/                   ← native PostgreSQL setup
 ├── backend/
 │   ├── src/
 │   │   ├── Distribution.Domain/          ← entities, enums, domain rules
@@ -479,9 +479,9 @@ v1 baseline: online-first with graceful failure and retry. **Stretch (only after
 **Done when:** both docs exist and clearly state the plan for reuse vs rewrite.
 
 ### Phase 1: Foundation
-**Tasks:** solution + projects; `docker-compose.yml` for Postgres; EF Core context, naming conventions, base entity (id, audit fields); global exception handling → ProblemDetails; Swagger; health endpoint; config/secrets via environment; Android project skeleton with Hilt, Navigation, theme, Retrofit client, base UI components; `README.md` run instructions; CI workflow (build + test) if the repo hosts on GitHub.
+**Tasks:** solution + projects; native PostgreSQL setup scripts; EF Core context, naming conventions, base entity (id, audit fields); global exception handling → ProblemDetails; Swagger; health endpoint; config/secrets via environment; Android project skeleton with Hilt, Navigation, theme, Retrofit client, base UI components; `README.md` run instructions; CI workflow (build + test) if the repo hosts on GitHub.
 
-**Done when:** `docker compose up -d`, `dotnet run`, and the Android app launching to a placeholder login screen all work from the README alone.
+**Done when:** native database setup, `dotnet run`, and the Android app launching to a placeholder login screen all work from the README alone.
 
 ### Phase 2: Authentication and RBAC
 **Tasks:** Identity + JWT + refresh rotation; seeded roles, permissions, role-permission mapping, seeded Manager; permission policies; `/auth/*` and minimal `/users` endpoints; Android login, secure token storage, interceptor + authenticator, `/auth/me`, permission-driven navigation, logout; Manager can create a Delivery Executive.
@@ -556,7 +556,7 @@ v1 baseline: online-first with graceful failure and retry. **Stretch (only after
 | Layer | What to test |
 |---|---|
 | Domain/unit | SKU rules and immutability, price resolution, stock arithmetic, allocation validation, phone normalization |
-| API integration (Testcontainers Postgres) | Auth flows, permission matrix (every endpoint × both roles), SKU trigger, history atomicity, assign/cancel stock effects, concurrency/oversell |
+| API integration (native Postgres) | Auth flows, permission matrix (every endpoint × both roles), SKU trigger, history atomicity, assign/cancel stock effects, concurrency/oversell |
 | Mobile unit | ViewModels (login, add store, GPS state machine, allocation pricing and stock calculation) with fakes |
 | Mobile UI | Login → add store happy path; manager allocation happy path (can use fake backend) |
 
