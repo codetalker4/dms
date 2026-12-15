@@ -12,8 +12,14 @@ if [[ -z "${DB_APP_PASSWORD:-}" ]]; then
 fi
 read -r -p "Drop all data in $db_name? Type the database name to confirm: " answer
 [[ "$answer" == "$db_name" ]] || { echo 'Cancelled.'; exit 1; }
-psql -X -v ON_ERROR_STOP=1 -h "$db_host" -p "$db_port" -U "$superuser" -d postgres \
-  -v "db_name=$db_name" -f "$(dirname "$0")/drop.sql"
+drop_args=(-X -v ON_ERROR_STOP=1 -d postgres -v "db_name=$db_name" -f "$(dirname "$0")/drop.sql")
+if ! psql -h "$db_host" -p "$db_port" -U "$superuser" "${drop_args[@]}"; then
+  if [[ "$(uname -s)" == Linux && "$db_host" == localhost && "$superuser" == postgres ]] && command -v sudo >/dev/null; then
+    sudo -u postgres psql "${drop_args[@]}"
+  else
+    exit 1
+  fi
+fi
 "$(dirname "$0")/setup.sh"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 db_user="${DB_APP_USER:-distribution_app}"

@@ -3,6 +3,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 command -v dotnet >/dev/null || { echo 'dotnet not found. Install the .NET 10 SDK. See README.' >&2; exit 1; }
 command -v psql >/dev/null || { echo 'psql not found. Install PostgreSQL and add its bin directory to PATH. See README.' >&2; exit 1; }
+command -v openssl >/dev/null || { echo 'openssl not found. Install OpenSSL to generate a JWT key.' >&2; exit 1; }
 read -r -s -p 'New database app password: ' DB_APP_PASSWORD; echo
 [[ -n "$DB_APP_PASSWORD" ]] || { echo 'Database password is required.' >&2; exit 1; }
 export DB_APP_PASSWORD
@@ -12,7 +13,6 @@ db_name="${DB_NAME:-distribution_dev}"; db_user="${DB_APP_USER:-distribution_app
 connection="Host=$db_host;Port=$db_port;Database=$db_name;Username=$db_user;Password=$DB_APP_PASSWORD"
 dotnet user-secrets set "ConnectionStrings:Distribution" "$connection" --project "$root/backend/Distribution.Api" >/dev/null
 unset DB_APP_PASSWORD connection
-command -v openssl >/dev/null || { echo 'openssl not found. Install OpenSSL to generate a JWT key.' >&2; exit 1; }
 jwt_key="$(openssl rand -base64 48)"
 dotnet user-secrets set "Jwt:SigningKey" "$jwt_key" --project "$root/backend/Distribution.Api" >/dev/null
 unset jwt_key
