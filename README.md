@@ -2,15 +2,21 @@
 
 Android client and ASP.NET Core API backed by PostgreSQL.
 
+For an Ubuntu VPS, see [the GitHub Actions deployment guide](docs/VPS_DEPLOY.md). The API is built on a GitHub runner and copied to the server without installing the .NET SDK there.
+
 ## Prerequisites
 
 Install the .NET 10 SDK and PostgreSQL 16 or newer. For Android, install Android Studio, JDK 17 and Android SDK 35.
+
+On Windows, the PowerShell scripts use a .NET 10 SDK on `PATH`, or `.tools\dotnet\dotnet.exe` if the system `dotnet` has no .NET 10 SDK. The `.tools` directory is ignored by Git and may be absent on a fresh clone. Check the system SDKs with `dotnet --list-sdks`, or the local SDK with `.\.tools\dotnet\dotnet.exe --list-sdks`. A .NET runtime alone cannot run these scripts.
 
 On macOS, run `brew install postgresql@17` and `brew services start postgresql@17` (or use the latest available major version). On Ubuntu/Debian, run `sudo apt update`, `sudo apt install -y postgresql postgresql-contrib`, and `sudo systemctl enable --now postgresql`. On Windows, run `winget install PostgreSQL.PostgreSQL` or use the EnterpriseDB installer. Add PostgreSQL's `bin` folder to PATH and ensure the `postgresql-x64-*` service is running. Verify with `psql --version` and `psql -h localhost -U postgres -c "select version();"`.
 
 ## Run natively
 
 From the repository root, run `./scripts/dev-setup.sh` on macOS/Linux or `.\scripts\dev-setup.ps1` on Windows. It prompts for the new app database password and optional Manager credentials, creates the role and database, writes the database connection and a generated JWT key to .NET user-secrets, and applies migrations and seed data. You can override `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_APP_USER`, and `PG_SUPERUSER` before running it. `psql` prompts for the superuser password, or you can set `PGPASSWORD`.
+
+If you create a Manager account, choose a password with at least 8 characters, including uppercase and lowercase letters, a digit, and a symbol. Setup can be rerun after a seed error; it updates the database role and retries creating the Manager account.
 
 Start the API with `./scripts/run-api.sh` or `.\scripts\run-api.ps1`. Check `http://localhost:5080/health`; Swagger is at `/swagger`. The Development launch profile binds to `0.0.0.0:5080`, exposing the API to the LAN. Use this on trusted networks only. Migrations and seed run on Development startup when `Database:MigrateOnStartup` is true; Production never migrates automatically.
 
@@ -47,6 +53,7 @@ For Android, run `cd mobile && ./gradlew test assembleDebug` (or `gradlew.bat` o
 | `distribution_dev` does not exist | Run setup. |
 | Permission denied creating tables or trigger | Ensure the app role owns the database. |
 | `psql` not found | Add PostgreSQL's `bin` directory to PATH. |
+| No .NET 10 SDK found | Install the .NET 10 SDK, or use a local installation at `.tools\dotnet`; then rerun setup. |
 | Peer authentication failed | Use `sudo -u postgres psql` for superuser setup; use `-h localhost` for app password auth. |
 | Port 5432 already in use | Stop the other service or change `DB_PORT` and the connection string. |
 | `TEST_DB_CONNECTION` missing or cannot create database | Set it as above and grant the test role `CREATEDB`. |

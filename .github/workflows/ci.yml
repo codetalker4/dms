@@ -2,6 +2,9 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   backend:
     runs-on: ubuntu-latest
@@ -23,6 +26,7 @@ jobs:
           TEST_DB_CONNECTION: Host=localhost;Port=5432;Username=ci_user;Password=ci_password
         run: dotnet test backend/Distribution.sln --no-build
   android:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -34,3 +38,38 @@ jobs:
       - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
       - run: ./gradlew test assembleDebug
         working-directory: mobile
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: backend
+    runs-on: ubuntu-latest
+    concurrency:
+      group: distribution-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish API on runner
+        run: dotnet publish backend/Distribution.Api -c Release -r linux-x64 --self-contained false -o publish
+      - name: Configure SSH
+        env:
+          DEPLOY_KEY: ${{ secrets.VPS_DEPLOY_KEY }}
+          HOST_KEY: ${{ secrets.VPS_HOST_KEY }}
+        run: |
+          test -n "$DEPLOY_KEY" && test -n "$HOST_KEY"
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$HOST_KEY" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+      - name: Transfer release and activate
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          test -n "$VPS_HOST" && test -n "$VPS_USER"
+          release="/opt/distribution/releases/$GITHUB_SHA"
+          ssh -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" "mkdir -p '$release'"
+          rsync -az --delete -e 'ssh -o StrictHostKeyChecking=yes' publish/ "$VPS_USER@$VPS_HOST:$release/"
+          ssh -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" "bash -s -- '$GITHUB_SHA'" < scripts/deploy-vps.sh

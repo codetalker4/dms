@@ -6,6 +6,7 @@ using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -44,6 +45,7 @@ public partial class Program
         b.Services.ConfigureHttpJsonOptions(o=>o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
         b.Services.AddProblemDetails(); b.Services.AddEndpointsApiExplorer(); b.Services.AddSwaggerGen();
         var app=b.Build();
+        app.UseForwardedHeaders(new ForwardedHeadersOptions { ForwardedHeaders=ForwardedHeaders.XForwardedFor|ForwardedHeaders.XForwardedProto });
         app.UseExceptionHandler(e=>e.Run(async c=>{
             var err=c.Features.Get<IExceptionHandlerFeature>()?.Error;
             var pg=err as PostgresException ?? err?.InnerException as PostgresException;
@@ -62,7 +64,7 @@ public partial class Program
         if(app.Environment.IsDevelopment()){app.UseSwagger();app.UseSwaggerUI();}
         app.UseRateLimiter();app.UseAuthentication();app.UseAuthorization();
         app.MapGet("/health",()=>Results.Ok(new{status="ok"}));
-        if(app.Environment.IsDevelopment() && app.Configuration.GetValue<bool>("Database:MigrateOnStartup")) {
+        if(migrateAndExit || (app.Environment.IsDevelopment() && app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))) {
             try {
                 await using var scope=app.Services.CreateAsyncScope();
                 var db=scope.ServiceProvider.GetRequiredService<DistributionDb>();
@@ -114,10 +116,17 @@ public static class Seed
         if(!string.IsNullOrWhiteSpace(username)||!string.IsNullOrWhiteSpace(password)) {
             Api.Check(!string.IsNullOrWhiteSpace(username)&&!string.IsNullOrWhiteSpace(password)&&password.Length>=8&&!password.StartsWith("replace-with-",StringComparison.OrdinalIgnoreCase),"Set a private manager username/password",500);
         }
-        if(!string.IsNullOrWhiteSpace(username)&&await users.FindByNameAsync(username)==null) {
-            var u=new AppUser{Id=Guid.CreateVersion7(),UserName=username,FullName="Manager",LockoutEnabled=true};
-            Api.Check((await users.CreateAsync(u,password!)).Succeeded,"Manager seed failed",500);
-            Api.Check((await users.AddToRoleAsync(u,"Manager")).Succeeded,"Manager role seed failed",500);
+        if(!string.IsNullOrWhiteSpace(username)) {
+            var u=await users.FindByNameAsync(username);
+            if(u==null) {
+                u=new AppUser{Id=Guid.CreateVersion7(),UserName=username,FullName="Manager",LockoutEnabled=true};
+                var created=await users.CreateAsync(u,password!);
+                Api.Check(created.Succeeded,$"Manager seed failed: {string.Join("; ",created.Errors.Select(e=>e.Description))}",500);
+            }
+            if(!await users.IsInRoleAsync(u,"Manager")) {
+                var assigned=await users.AddToRoleAsync(u,"Manager");
+                Api.Check(assigned.Succeeded,$"Manager role seed failed: {string.Join("; ",assigned.Errors.Select(e=>e.Description))}",500);
+            }
         }
     }
 }
