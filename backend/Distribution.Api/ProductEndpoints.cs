@@ -21,6 +21,7 @@ public static class ProductEndpoints
             var id=Api.UserId(user);var p=new Product(sku){Name=x.Name.Trim(),Description=x.Description?.Trim(),UnitOfMeasure=x.UnitOfMeasure.Trim(),QuantityOnHand=x.Quantity,DefaultPrice=x.Price,CreatedBy=id};
             await using var tx=await db.Database.BeginTransactionAsync();
             db.Products.Add(p);
+            await db.SaveChangesAsync();
             db.ProductStockHistory.Add(new ProductStockHistory{ProductId=p.Id,ChangeType=StockChangeType.Initial,QuantityDelta=x.Quantity,QuantityAfter=x.Quantity,CreatedBy=id});
             db.ProductPriceHistory.Add(new ProductPriceHistory{ProductId=p.Id,NewPrice=x.Price,ChangedBy=id});
             await db.SaveChangesAsync();await tx.CommitAsync();return Results.Created($"/api/v1/products/{p.Id}",p);

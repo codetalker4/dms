@@ -21,7 +21,7 @@ public partial class Program
     {
         var migrateAndExit=args.Contains("--migrate-and-exit",StringComparer.Ordinal);
         var b=WebApplication.CreateBuilder(args.Where(a=>a!="--migrate-and-exit").ToArray());
-        b.Services.AddDbContext<DistributionDb>((sp,o)=>o.UseNpgsql(sp.GetRequiredService<IConfiguration>().GetConnectionString("Distribution") ?? throw new InvalidOperationException("ConnectionStrings:Distribution is required"), npgsql=>npgsql.EnableRetryOnFailure(maxRetryCount:3,maxRetryDelay:TimeSpan.FromSeconds(2),errorCodesToAdd:null)).UseSnakeCaseNamingConvention());
+        b.Services.AddDbContext<DistributionDb>((sp,o)=>o.UseNpgsql(sp.GetRequiredService<IConfiguration>().GetConnectionString("Distribution") ?? throw new InvalidOperationException("ConnectionStrings:Distribution is required")).UseSnakeCaseNamingConvention());
         b.Services.AddIdentityCore<AppUser>(o=>{o.Password.RequiredLength=8;o.Lockout.DefaultLockoutTimeSpan=TimeSpan.FromMinutes(15);o.Lockout.MaxFailedAccessAttempts=5;o.Lockout.AllowedForNewUsers=true;o.User.RequireUniqueEmail=false;})
             .AddRoles<AppRole>().AddEntityFrameworkStores<DistributionDb>().AddSignInManager().AddDefaultTokenProviders();
         b.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
