@@ -18,7 +18,7 @@ dotnet user-secrets set "Jwt:SigningKey" "$jwt_key" --project "$root/backend/Dis
 unset jwt_key
 read -r -p 'Manager username (leave blank to skip): ' manager
 if [[ -n "$manager" ]]; then
-  read -r -s -p 'Manager password (at least 8 characters): ' manager_password; echo
+  read -r -s -p 'Manager password (8+ characters, uppercase, lowercase, digit, symbol): ' manager_password; echo
   dotnet user-secrets set "SEED_MANAGER_USERNAME" "$manager" --project "$root/backend/Distribution.Api" >/dev/null
   dotnet user-secrets set "SEED_MANAGER_PASSWORD" "$manager_password" --project "$root/backend/Distribution.Api" >/dev/null
   unset manager_password

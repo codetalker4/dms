@@ -1,8 +1,9 @@
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '../resolve-dotnet.ps1')
 $dbName = if ($env:DB_NAME) { $env:DB_NAME } else { 'distribution_dev' }
 if (-not $dbName.EndsWith('_dev')) { throw 'Refusing reset: DB_NAME must end in _dev' }
 if (-not (Get-Command psql -ErrorAction SilentlyContinue)) { throw 'psql not found. Install PostgreSQL and add its bin directory to PATH.' }
-if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) { throw 'dotnet not found. Install the .NET 10 SDK.' }
+$dotnet = Resolve-DotnetSdk (Join-Path $PSScriptRoot '../..')
 if (-not $env:DB_APP_PASSWORD) {
     $secure = Read-Host 'Database app password' -AsSecureString
     $env:DB_APP_PASSWORD = [System.Net.NetworkCredential]::new('', $secure).Password
@@ -18,9 +19,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Database reset failed.' }
 & (Join-Path $PSScriptRoot 'setup.ps1')
 $dbUser = if ($env:DB_APP_USER) { $env:DB_APP_USER } else { 'distribution_app' }
 $project = Join-Path $PSScriptRoot '../../backend/Distribution.Api'
-& dotnet user-secrets set 'ConnectionStrings:Distribution' "Host=$dbHost;Port=$dbPort;Database=$dbName;Username=$dbUser;Password=$env:DB_APP_PASSWORD" --project $project | Out-Null
+& $dotnet user-secrets set 'ConnectionStrings:Distribution' "Host=$dbHost;Port=$dbPort;Database=$dbName;Username=$dbUser;Password=$env:DB_APP_PASSWORD" --project $project | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not store database secret.' }
 Remove-Item Env:DB_APP_PASSWORD -ErrorAction SilentlyContinue
 $env:ASPNETCORE_ENVIRONMENT = 'Development'
-& dotnet run --project $project --no-launch-profile -- --migrate-and-exit
+& $dotnet run --project $project --no-launch-profile -- --migrate-and-exit
 if ($LASTEXITCODE -ne 0) { throw 'Migration or seeding failed.' }

@@ -21,14 +21,12 @@ public partial class Program
     {
         var migrateAndExit=args.Contains("--migrate-and-exit",StringComparer.Ordinal);
         var b=WebApplication.CreateBuilder(args.Where(a=>a!="--migrate-and-exit").ToArray());
-        var key=b.Configuration["Jwt:SigningKey"] ?? throw new InvalidOperationException("Jwt:SigningKey is required");
-        if (Encoding.UTF8.GetByteCount(key)<32||key.StartsWith("replace-with-",StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Set a private JWT signing key of at least 32 bytes");
-        var issuer=b.Configuration["Jwt:Issuer"] ?? throw new InvalidOperationException("Jwt:Issuer is required");
-        var audience=b.Configuration["Jwt:Audience"] ?? throw new InvalidOperationException("Jwt:Audience is required");
-        b.Services.AddDbContext<DistributionDb>(o=>o.UseNpgsql(b.Configuration.GetConnectionString("Distribution") ?? throw new InvalidOperationException("ConnectionStrings:Distribution is required"), npgsql=>npgsql.EnableRetryOnFailure(maxRetryCount:3,maxRetryDelay:TimeSpan.FromSeconds(2),errorCodesToAdd:null)).UseSnakeCaseNamingConvention());
+        b.Services.AddDbContext<DistributionDb>((sp,o)=>o.UseNpgsql(sp.GetRequiredService<IConfiguration>().GetConnectionString("Distribution") ?? throw new InvalidOperationException("ConnectionStrings:Distribution is required"), npgsql=>npgsql.EnableRetryOnFailure(maxRetryCount:3,maxRetryDelay:TimeSpan.FromSeconds(2),errorCodesToAdd:null)).UseSnakeCaseNamingConvention());
         b.Services.AddIdentityCore<AppUser>(o=>{o.Password.RequiredLength=8;o.Lockout.DefaultLockoutTimeSpan=TimeSpan.FromMinutes(15);o.Lockout.MaxFailedAccessAttempts=5;o.Lockout.AllowedForNewUsers=true;o.User.RequireUniqueEmail=false;})
             .AddRoles<AppRole>().AddEntityFrameworkStores<DistributionDb>().AddSignInManager().AddDefaultTokenProviders();
-        b.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o=>{
+        b.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
+        b.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme).Configure<IConfiguration>((o,config)=>{
+            var (key,issuer,audience)=ReadJwt(config);
             o.TokenValidationParameters=new TokenValidationParameters {
             ValidateIssuer=true,ValidIssuer=issuer,ValidateAudience=true,ValidAudience=audience,ValidateIssuerSigningKey=true,
             IssuerSigningKey=new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key)),ValidateLifetime=true,ClockSkew=TimeSpan.FromSeconds(30)
@@ -45,6 +43,7 @@ public partial class Program
         b.Services.ConfigureHttpJsonOptions(o=>o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
         b.Services.AddProblemDetails(); b.Services.AddEndpointsApiExplorer(); b.Services.AddSwaggerGen();
         var app=b.Build();
+        var (key,issuer,audience)=ReadJwt(app.Configuration);
         app.UseForwardedHeaders(new ForwardedHeadersOptions { ForwardedHeaders=ForwardedHeaders.XForwardedFor|ForwardedHeaders.XForwardedProto });
         app.UseExceptionHandler(e=>e.Run(async c=>{
             var err=c.Features.Get<IExceptionHandlerFeature>()?.Error;
@@ -84,6 +83,15 @@ public partial class Program
         StoreEndpoints.Map(app); ProductEndpoints.Map(app); ReportEndpoints.Map(app); AllocationEndpoints.Map(app);
         if(migrateAndExit) return;
         await app.RunAsync();
+    }
+
+    private static (string Key,string Issuer,string Audience) ReadJwt(IConfiguration config)
+    {
+        var key=config["Jwt:SigningKey"] ?? throw new InvalidOperationException("Jwt:SigningKey is required");
+        if (Encoding.UTF8.GetByteCount(key)<32||key.StartsWith("replace-with-",StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Set a private JWT signing key of at least 32 bytes");
+        var issuer=config["Jwt:Issuer"] ?? throw new InvalidOperationException("Jwt:Issuer is required");
+        var audience=config["Jwt:Audience"] ?? throw new InvalidOperationException("Jwt:Audience is required");
+        return (key,issuer,audience);
     }
 }
 public sealed class ApiError(int status,string message,Dictionary<string,object>? extra=null):Exception(message)
