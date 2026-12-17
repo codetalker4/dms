@@ -26,7 +26,7 @@ import retrofit2.http.*
 @Serializable data class AllocationStop(val id: String? = null, val storeId: String, val storeName: String? = null, val sequence: Int, val items: List<AllocationItem>)
 @Serializable data class Allocation(val id: String, val deliveryExecutiveId: String, val deliveryDate: String, val status: String, val notes: String? = null, val stops: List<AllocationStop> = emptyList())
 @Serializable data class AllocationInput(val deliveryExecutiveId: String, val deliveryDate: String, val notes: String?, val stops: List<AllocationStop>)
-@Serializable data class CreateUser(val fullName: String, val userName: String, val phoneNumber: String, val password: String, val role: String = "DeliveryExecutive")
+@Serializable data class CreateUser(val fullName: String, val userName: String, val phoneNumber: String, val password: String, val role: String)
 @Serializable data class CreatedId(val id: String)
 @Serializable data class DuplicateStore(val id: String, val name: String, val phoneNumber: String)
 @Serializable data class Problem(val title: String? = null, val detail: String? = null, val errors: Map<String, List<String>> = emptyMap(), val duplicates: List<DuplicateStore> = emptyList())

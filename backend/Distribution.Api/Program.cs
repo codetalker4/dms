@@ -142,7 +142,7 @@ public static class AuthEndpoints
 {
     public record LoginRequest(string UserName,string Password);
     public record RefreshRequest(string RefreshToken);
-    public record CreateUserRequest(string FullName,string UserName,string PhoneNumber,string Password,string Role);
+    public record CreateUserRequest(string? FullName,string? UserName,string? PhoneNumber,string? Password,string? Role);
     public record StatusRequest(bool IsActive);
     public record ResetPasswordRequest(string Password);
     public static void Map(WebApplication app,string issuer,string audience,string key)
@@ -184,17 +184,34 @@ public static class AuthEndpoints
         }).RequireAuthorization();
         var group=app.MapGroup("/api/v1/users");
         group.MapPost("/",async(CreateUserRequest x,UserManager<AppUser> users,RoleManager<AppRole> roles)=>{
-            Api.Check(x.FullName.Trim().Length is >=2 and <=150&&x.Password.Length>=8&&await roles.RoleExistsAsync(x.Role),"Invalid user");
-            var u=new AppUser{Id=Guid.CreateVersion7(),FullName=x.FullName.Trim(),UserName=x.UserName.Trim(),PhoneNumber=x.PhoneNumber,LockoutEnabled=true};
-            var r=await users.CreateAsync(u,x.Password);if(!r.Succeeded)throw new ApiError(400,string.Join("; ",r.Errors.Select(e=>e.Description)));
-            await users.AddToRoleAsync(u,x.Role);return Results.Created($"/api/v1/users/{u.Id}",new{u.Id});
+            Api.Check(x.FullName?.Trim().Length is >=2 and <=150 && !string.IsNullOrWhiteSpace(x.UserName) &&
+                !string.IsNullOrWhiteSpace(x.PhoneNumber) && x.Password?.Length>=8 &&
+                x.Role is "Manager" or "DeliveryExecutive", "Full name, username, phone number, password and role are required");
+            Api.Check(await roles.RoleExistsAsync(x.Role!),"Role unavailable");
+            var u=new AppUser{Id=Guid.CreateVersion7(),FullName=x.FullName!.Trim(),UserName=x.UserName!.Trim(),PhoneNumber=x.PhoneNumber!.Trim(),LockoutEnabled=true};
+            var r=await users.CreateAsync(u,x.Password!);if(!r.Succeeded)throw new ApiError(400,string.Join("; ",r.Errors.Select(e=>e.Description)));
+            var assigned=await users.AddToRoleAsync(u,x.Role!);
+            if(!assigned.Succeeded) {
+                await users.DeleteAsync(u);
+                throw new ApiError(500,"Could not assign user role");
+            }
+            return Results.Created($"/api/v1/users/{u.Id}",new{u.Id});
         }).RequireAuthorization(Permissions.UsersCreate);
         group.MapGet("/",async(string? role,UserManager<AppUser> users,DistributionDb db,int page=1,int pageSize=20)=>{
             var q=db.Users.AsNoTracking();if(!string.IsNullOrWhiteSpace(role)) {var ids=await users.GetUsersInRoleAsync(role);var userIds=ids.Select(u=>u.Id).ToArray();q=q.Where(u=>userIds.Contains(u.Id));}
-            var (p,s)=Api.Paging(page,pageSize);var count=await q.CountAsync();var items=await q.OrderBy(u=>u.UserName).Skip((p-1)*s).Take(s).Select(u=>new{u.Id,u.UserName,u.FullName,u.PhoneNumber,u.IsActive}).ToListAsync();return Results.Ok(Api.Page(items,p,s,count));
+            var (p,s)=Api.Paging(page,pageSize);var count=await q.CountAsync();var rows=await q.OrderBy(u=>u.UserName).Skip((p-1)*s).Take(s).Select(u=>new{u.Id,u.UserName,u.FullName,u.PhoneNumber,u.IsActive}).ToListAsync();
+            var pageIds=rows.Select(u=>u.Id).ToArray();
+            var assigned=await (from ur in db.UserRoles join r in db.Roles on ur.RoleId equals r.Id where pageIds.Contains(ur.UserId) select new {ur.UserId,r.Name}).ToListAsync();
+            var items=rows.Select(u=>new{u.Id,u.UserName,u.FullName,u.PhoneNumber,u.IsActive,Roles=assigned.Where(r=>r.UserId==u.Id).Select(r=>r.Name).ToArray()}).ToList();
+            return Results.Ok(Api.Page(items,p,s,count));
         }).RequireAuthorization(Permissions.UsersRead);
         group.MapPatch("/{id:guid}/status",async(Guid id,StatusRequest x,DistributionDb db)=>{
-            var u=await db.Users.FindAsync(id);Api.Check(u!=null,"User not found",404);u!.IsActive=x.IsActive;u.UpdatedAt=DateTime.UtcNow;
+            var u=await db.Users.FindAsync(id);Api.Check(u!=null,"User not found",404);
+            if(!x.IsActive && u!.IsActive && await (from ur in db.UserRoles join r in db.Roles on ur.RoleId equals r.Id where ur.UserId==id && r.Name=="Manager" select ur).AnyAsync()) {
+                var otherManagers=await (from ur in db.UserRoles join r in db.Roles on ur.RoleId equals r.Id join manager in db.Users on ur.UserId equals manager.Id where ur.UserId!=id && r.Name=="Manager" && manager.IsActive select ur).AnyAsync();
+                Api.Check(otherManagers,"Create and activate another manager before deactivating this account",409);
+            }
+            u!.IsActive=x.IsActive;u.UpdatedAt=DateTime.UtcNow;
             if(!x.IsActive)await db.RefreshTokens.Where(t=>t.UserId==id&&t.RevokedAt==null).ExecuteUpdateAsync(s=>s.SetProperty(t=>t.RevokedAt,DateTime.UtcNow));
             await db.SaveChangesAsync();return Results.NoContent();
         }).RequireAuthorization(Permissions.UsersUpdate);

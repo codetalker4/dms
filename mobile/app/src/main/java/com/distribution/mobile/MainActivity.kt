@@ -28,6 +28,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import retrofit2.HttpException
+import kotlinx.serialization.json.Json
 import javax.inject.Inject
 
 @AndroidEntryPoint class MainActivity : ComponentActivity() {
@@ -38,6 +39,7 @@ import javax.inject.Inject
 
 private val scheme = lightColorScheme(primary = androidx.compose.ui.graphics.Color(0xFF265D3E))
 private val darkScheme = darkColorScheme(primary = androidx.compose.ui.graphics.Color(0xFF99D4AD))
+private val errorJson = Json { ignoreUnknownKeys = true }
 
 @Composable fun DistributionUi(api: Api, tokens: TokenStore) {
     val scope = rememberCoroutineScope()
@@ -109,4 +111,15 @@ private val darkScheme = darkColorScheme(primary = androidx.compose.ui.graphics.
 }
 
 @Composable fun ErrorNotice(error: String?, retry: (() -> Unit)? = null) { if (error != null) Column { Text(error, color = MaterialTheme.colorScheme.error); if (retry != null) TextButton(onClick = retry) { Text("Retry") } } }
-fun readable(e: Exception): String = when (e) { is HttpException -> when (e.code()) { 401 -> "Sign in required"; 403 -> "You do not have permission"; 409 -> "Conflict. Refresh and try again"; else -> "Server error ${e.code()}" }; else -> "Could not connect. Check the server and try again." }
+fun readable(e: Exception): String = when (e) {
+    is HttpException -> when (e.code()) {
+        400, 409 -> try {
+            errorJson.decodeFromString<Problem>(e.response()?.errorBody()?.string().orEmpty()).title
+                ?: "Request failed (${e.code()})"
+        } catch (_: Exception) { "Request failed (${e.code()})" }
+        401 -> "Sign in required"
+        403 -> "You do not have permission"
+        else -> "Server error ${e.code()}"
+    }
+    else -> "Could not connect. Check the server and try again."
+}
