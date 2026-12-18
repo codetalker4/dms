@@ -1,11 +1,12 @@
 package com.distribution.mobile
 
-import android.app.PendingIntent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.distribution.mobile.core.GpsCapture
 import com.distribution.mobile.core.GpsFix
 import com.distribution.mobile.core.LocationSettingsState
+import com.distribution.mobile.core.Diagnostics
+import com.distribution.mobile.core.Operation
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,8 +35,14 @@ data class StoreGpsUiState(val capturing: Boolean = false, val accuracy: Float? 
             _state.update { it.copy(capturing = true, accuracy = null, error = null, accepted = false) }
             try {
                 val fix = gps.capture { accuracy -> _state.update { it.copy(accuracy = accuracy) } }
-                _state.update { it.copy(capturing = false, fix = fix, accepted = fix != null && fix.accuracy <= 25f, error = if (fix == null) "No GPS fix. Move outdoors and retry" else null) }
-            } catch (_: Exception) { _state.update { it.copy(capturing = false, error = "Could not capture GPS. Retry outdoors") } }
+                val message = if (fix == null) Diagnostics.message(Diagnostics.deviceFailure("gps_timeout", Operation.GPS)) else null
+                _state.update { it.copy(capturing = false, fix = fix, accepted = fix != null && fix.accuracy <= 25f, error = message) }
+            } catch (failure: Exception) {
+                if (failure is kotlinx.coroutines.CancellationException) throw failure
+                val message = if (failure is SecurityException) "Allow precise location to capture a GPS fix."
+                    else Diagnostics.message(Diagnostics.deviceFailure("gps_failed", Operation.GPS))
+                _state.update { it.copy(capturing = false, error = message) }
+            }
         }
     }
     fun useAnyway() { _state.update { it.copy(accepted = true) } }

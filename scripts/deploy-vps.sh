@@ -39,7 +39,7 @@ if ! sudo systemctl restart distribution-api.service; then
 fi
 
 for attempt in {1..20}; do
-  if curl --fail --silent --show-error http://127.0.0.1:5080/health >/dev/null 2>&1; then
+  if curl --fail --silent --show-error --max-time 4 http://127.0.0.1:5080/health/ready >/dev/null 2>&1; then
     echo "Deployed $release_id"
     exit 0
   fi

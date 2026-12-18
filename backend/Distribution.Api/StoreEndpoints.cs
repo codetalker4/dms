@@ -17,7 +17,7 @@ public static class StoreEndpoints
             var nearby=await db.Stores.Where(s=>s.IsActive&&(s.PhoneNumber==phone||
                 (Math.Abs(s.Latitude-x.Latitude)<0.001&&Math.Abs(s.Longitude-x.Longitude)<0.001))).ToListAsync();
             var duplicates=nearby.Where(s=>s.PhoneNumber==phone||(SimilarName(s.Name,x.Name)&&Distance(s.Latitude,s.Longitude,x.Latitude,x.Longitude)<=50)).Select(s=>new{s.Id,s.Name,s.PhoneNumber,s.Latitude,s.Longitude}).ToList();
-            if(duplicates.Count>0&&!confirmDuplicate)throw new ApiError(409,"Potential duplicate stores",new(){["duplicates"]=duplicates});
+            if(duplicates.Count>0&&!confirmDuplicate)throw new ApiError(409,"Potential duplicate stores",new(){["duplicates"]=duplicates},"duplicate_store");
             var item=new Store{CreatedBy=Api.UserId(user),Name=x.Name.Trim(),SizeCategory=x.SizeCategory,Address=x.Address?.Trim(),PhoneNumber=phone,Latitude=x.Latitude,Longitude=x.Longitude,GpsAccuracyMeters=x.GpsAccuracyMeters};
             db.Stores.Add(item);await db.SaveChangesAsync();return Results.Created($"/api/v1/stores/{item.Id}",item);
         }).RequireAuthorization(Permissions.StoresCreate);
@@ -41,11 +41,14 @@ public static class StoreEndpoints
         var p=Regex.Replace(raw??"","[\\s()-]","");
         if(Regex.IsMatch(p,@"^[6-9]\d{9}$"))return "+91"+p;
         if(Regex.IsMatch(p,@"^91[6-9]\d{9}$"))return "+"+p;
-        Api.Check(Regex.IsMatch(p,@"^\+[1-9]\d{7,14}$"),"Invalid phone number");return p;
+        Api.Validate(("phoneNumber",Regex.IsMatch(p,@"^\+[1-9]\d{7,14}$"),"Enter a valid phone number including the country code if needed."));return p;
     }
     private static void Validate(StoreInput x)
     {
-        Api.Check(x.Name?.Trim().Length is >=2 and <=150&&Enum.IsDefined(x.SizeCategory)&&(x.Address==null||x.Address.Length<=500)&&double.IsFinite(x.Latitude)&&double.IsFinite(x.Longitude)&&x.Latitude is >=-90 and <=90&&x.Longitude is >=-180 and <=180&&(x.Latitude!=0||x.Longitude!=0)&&float.IsFinite(x.GpsAccuracyMeters)&&x.GpsAccuracyMeters>=0,"Invalid store fields");
+        Api.Validate(("name",x.Name?.Trim().Length is >=2 and <=150,"Enter a name between 2 and 150 characters."),
+            ("sizeCategory",Enum.IsDefined(x.SizeCategory),"Select a store size."),
+            ("address",x.Address is null || x.Address.Length<=500,"Use 500 characters or fewer."),
+            ("location",double.IsFinite(x.Latitude)&&double.IsFinite(x.Longitude)&&x.Latitude is >=-90 and <=90&&x.Longitude is >=-180 and <=180&&(x.Latitude!=0||x.Longitude!=0)&&float.IsFinite(x.GpsAccuracyMeters)&&x.GpsAccuracyMeters>=0,"Capture the store’s GPS location again."));
         NormalizePhone(x.PhoneNumber);
     }
     private static double Distance(double lat1,double lon1,double lat2,double lon2)

@@ -27,14 +27,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.distribution.mobile.core.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
-import kotlinx.serialization.json.Json
-import retrofit2.HttpException
 import java.util.Locale
 
 @Composable fun StoresScreen(api: Api, user: User, nav: NavHostController) {
     var search by rememberSaveable { mutableStateOf("") }; var size by rememberSaveable { mutableStateOf("All") }
-    var page by rememberSaveable { mutableIntStateOf(1) }; var data by remember { mutableStateOf<Page<Store>?>(null) }; var error by remember { mutableStateOf<String?>(null) }; var reload by remember { mutableIntStateOf(0) }
-    LaunchedEffect(search, size, page, reload) { data = null; error = null; try { data = api.stores(search.takeIf { it.isNotBlank() }, size.takeUnless { it == "All" }, page = page) } catch (e: Exception) { error = readable(e) } }
+    var page by rememberSaveable { mutableIntStateOf(1) }; var data by remember(search, size, page) { mutableStateOf<Page<Store>?>(null) }; var error by remember(search, size, page) { mutableStateOf<String?>(null) }; var reload by remember { mutableIntStateOf(0) }
+    LaunchedEffect(search, size, page, reload) {
+        try { data = api.stores(search.takeIf { it.isNotBlank() }, size.takeUnless { it == "All" }, page = page); error = null }
+        catch (failure: Exception) { error = readable(failure, Operation.STORES) }
+    }
     Screen("Stores", { nav.popBackStack() }) {
         OutlinedTextField(search, { search = it; page = 1 }, label = { Text("Search stores") }, modifier = Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { listOf("All", "Small", "Medium", "Large").forEach { FilterChip(size == it, onClick = { size = it; page = 1 }, label = { Text(it) }) } }
@@ -52,23 +53,39 @@ import java.util.Locale
 
 @Composable fun StoreDetail(api: Api, user: User, nav: NavHostController, id: String) {
     var store by remember { mutableStateOf<Store?>(null) }; var error by remember { mutableStateOf<String?>(null) }; var reload by remember { mutableIntStateOf(0) }; var confirm by remember { mutableStateOf(false) }; val scope = rememberCoroutineScope(); val context = LocalContext.current
-    LaunchedEffect(id, reload) { try { store = api.store(id); error = null } catch (e: Exception) { error = readable(e) } }
+    var busy by remember { mutableStateOf(false) }
+    var unconfirmed by remember { mutableStateOf(false) }
+    LaunchedEffect(id, reload) { try { store = api.store(id); error = null; unconfirmed = false } catch (e: Exception) { error = readable(e, Operation.STORES) } }
     Screen("Store", { nav.popBackStack() }) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ErrorNotice(error) { reload++ }; if (store == null && error == null) CircularProgressIndicator()
         store?.let { s ->
             Text(s.name, style = MaterialTheme.typography.headlineSmall); Text(s.sizeCategory); Text(s.phoneNumber); s.address?.let { Text(it) }
             Text(String.format(Locale.US, "%.6f, %.6f", s.latitude, s.longitude)); Text("GPS accuracy: ±${s.gpsAccuracyMeters ?: "?"} m")
-            OutlinedButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:${s.latitude},${s.longitude}?q=${s.latitude},${s.longitude}"))) }) { Text("Open in Maps") }
+            OutlinedButton(onClick = {
+                if (!openMapIntent(context, DeliveryRoutes.destinationUrl(s.pin())))
+                    error = Diagnostics.message(Diagnostics.deviceFailure("navigation_unavailable", Operation.NAVIGATION))
+            }) { Text("Open in Maps") }
             MapPanel(listOf(s.pin()), nav, "Store location")
             if (user.can("stores.update")) {
                 Button(onClick = { nav.navigate("store/$id/edit") }) { Text("Edit") }
-                OutlinedButton(onClick = { confirm = true }) { Text(if (s.isActive) "Deactivate" else "Activate") }
+                OutlinedButton(enabled = !busy && !unconfirmed, onClick = { confirm = true }) { Text(if (s.isActive) "Deactivate" else "Activate") }
             }
         }
         }
     }
-    if (confirm && store != null) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("Change store status?") }, confirmButton = { TextButton(onClick = { scope.launch { try { api.storeStatus(id, StatusInput(!store!!.isActive)); reload++ } catch (e: Exception) { error = readable(e) }; confirm = false } }) { Text("Confirm") } }, dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } })
+    if (confirm && store != null) AlertDialog(onDismissRequest = { if (!busy) confirm = false },
+        title = { Text("Change store status?") }, confirmButton = {
+            TextButton(enabled = !busy, onClick = { scope.launch {
+                busy = true
+                try { api.storeStatus(id, StatusInput(!store!!.isActive)).requireSuccess(); reload++ }
+                catch (failure: Exception) {
+                    val mapped = Diagnostics.failure(failure, Operation.STORES)
+                    unconfirmed = mapped.code == "write_unconfirmed"
+                    error = Diagnostics.message(mapped)
+                } finally { busy = false; confirm = false }
+            } }) { Text("Confirm") }
+        }, dismissButton = { TextButton(enabled = !busy, onClick = { confirm = false }) { Text("Cancel") } })
 }
 
 @Composable fun StoreForm(api: Api, nav: NavHostController, id: String?, vm: StoreGpsViewModel = hiltViewModel()) {
@@ -77,7 +94,11 @@ import java.util.Locale
     var name by rememberSaveable { mutableStateOf("") }; var size by rememberSaveable { mutableStateOf("Small") }; var address by rememberSaveable { mutableStateOf("") }; var phone by rememberSaveable { mutableStateOf("") }
     var lat by rememberSaveable { mutableStateOf<Double?>(null) }; var lng by rememberSaveable { mutableStateOf<Double?>(null) }; var accuracy by rememberSaveable { mutableStateOf<Float?>(null) }
     var busy by remember { mutableStateOf(false) }; var error by remember { mutableStateOf<String?>(null) }; var duplicate by remember { mutableStateOf<List<DuplicateStore>>(emptyList()) }; var acceptedAccuracy by remember { mutableStateOf(false) }; var rationale by remember { mutableStateOf(false) }; var denied by remember { mutableStateOf(false) }
-    LaunchedEffect(id) { if (id != null) try { val s = api.store(id); name = s.name; size = s.sizeCategory; address = s.address.orEmpty(); phone = s.phoneNumber; lat = s.latitude; lng = s.longitude; accuracy = s.gpsAccuracyMeters; acceptedAccuracy = true } catch (e: Exception) { error = readable(e) } }
+    var loaded by remember(id) { mutableStateOf(id == null) }
+    var reload by remember { mutableIntStateOf(0) }
+    var fields by remember { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
+    var unconfirmed by remember { mutableStateOf(false) }
+    LaunchedEffect(id, reload) { if (id != null) try { val s = api.store(id); name = s.name; size = s.sizeCategory; address = s.address.orEmpty(); phone = s.phoneNumber; lat = s.latitude; lng = s.longitude; accuracy = s.gpsAccuracyMeters; acceptedAccuracy = true; loaded = true; error = null } catch (e: Exception) { error = readable(e, Operation.STORES) } }
     LaunchedEffect(gpsState.fix) { gpsState.fix?.let { lat = it.latitude; lng = it.longitude; accuracy = it.accuracy; acceptedAccuracy = it.accuracy <= 25f } }
     val settingsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) vm.checkSettings() else error = "Enable precise location to capture the store GPS fix"
@@ -85,19 +106,51 @@ import java.util.Locale
     LaunchedEffect(vm) { vm.settingsEvents.collect { status -> when (status) { is LocationSettingsState.ResolutionRequired -> settingsLauncher.launch(IntentSenderRequest.Builder(status.resolution).build()); LocationSettingsState.Unavailable -> { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)); error = "Enable location services, then tap Capture GPS again" }; LocationSettingsState.Ready -> Unit } } }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants -> if (grants[Manifest.permission.ACCESS_FINE_LOCATION] == true) vm.checkSettings() else denied = true }
     val valid = name.trim().length in 2..150 && phone.trim().length >= 10 && lat != null && lng != null && accuracy != null && (accuracy!! <= 25 || acceptedAccuracy || gpsState.accepted)
+    fun save(confirmDuplicate: Boolean = false) {
+        if (!valid || busy || unconfirmed) return
+        busy = true
+        fields = emptyMap()
+        error = null
+        duplicate = emptyList()
+        scope.launch {
+            try {
+                val body = StoreInput(name.trim(), size, address.trim().ifBlank { null }, phone.trim(), lat!!, lng!!, accuracy)
+                if (id == null) api.createStore(confirmDuplicate, body) else api.updateStore(id, body)
+                nav.popBackStack()
+            } catch (failure: Exception) {
+                val mapped = Diagnostics.failure(failure, Operation.STORES)
+                fields = mapped.problem?.errors.orEmpty()
+                if (id == null && !confirmDuplicate) duplicate = mapped.problem?.duplicates.orEmpty()
+                unconfirmed = mapped.code == "write_unconfirmed"
+                error = Diagnostics.message(mapped)
+            } finally { busy = false }
+        }
+    }
     Screen(if (id == null) "Add Store" else "Edit Store", { nav.popBackStack() }) {
-        OutlinedTextField(name, { name = it }, label = { Text("Name *") }, modifier = Modifier.fillMaxWidth())
+        if (!loaded) {
+            ErrorNotice(error) { reload++ }
+            if (error == null) CircularProgressIndicator()
+            return@Screen
+        }
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ValidatedField(name, { name = it; fields -= "name" }, "Name *", fields["name"]?.firstOrNull())
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("Small", "Medium", "Large").forEach { FilterChip(size == it, onClick = { size = it }, label = { Text(it) }) } }
-        OutlinedTextField(address, { address = it }, label = { Text("Address") }, minLines = 2, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(phone, { phone = it }, label = { Text("Phone number *") }, modifier = Modifier.fillMaxWidth())
+        ValidatedField(address, { address = it; fields -= "address" }, "Address", fields["address"]?.firstOrNull(), minLines = 2)
+        ValidatedField(phone, { phone = it; fields -= "phoneNumber" }, "Phone number *", fields["phoneNumber"]?.firstOrNull())
         Button(enabled = !gpsState.capturing, onClick = { if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED) vm.checkSettings() else rationale = true }) { Text(if (lat == null) "Capture GPS location" else "Re-capture GPS") }
         if (gpsState.capturing) { CircularProgressIndicator(); Text("Capturing high accuracy GPS… ${gpsState.accuracy?.let { "±${it.toInt()} m" } ?: ""}") }
         if (lat != null && lng != null) Text(String.format(Locale.US, "%.6f, %.6f · ±%.1f m", lat, lng, accuracy ?: 0f))
+        ErrorNotice(fields["location"]?.firstOrNull())
         ErrorNotice(error ?: gpsState.error)
-        Button(enabled = valid && !busy, onClick = { scope.launch { busy = true; error = null; try { val body = StoreInput(name.trim(), size, address.trim().ifBlank { null }, phone.trim(), lat!!, lng!!, accuracy); if (id == null) api.createStore(false, body) else api.updateStore(id, body); nav.popBackStack() } catch (e: HttpException) { if (e.code() == 409) { duplicate = try { Json { ignoreUnknownKeys = true }.decodeFromString<Problem>(e.response()?.errorBody()?.string().orEmpty()).duplicates } catch (_: Exception) { emptyList() }; error = "Possible duplicate store" } else error = readable(e) } catch (e: Exception) { error = readable(e) }; busy = false } }, modifier = Modifier.fillMaxWidth()) { Text("Save") }
+        if (unconfirmed) TextButton(onClick = { nav.popBackStack() }) { Text("Back to check stores") }
+        Button(enabled = valid && !busy && !unconfirmed, onClick = { save() }, modifier = Modifier.fillMaxWidth()) { Text("Save") }
+        }
     }
     if (rationale) AlertDialog(onDismissRequest = { rationale = false }, title = { Text("Location needed") }, text = { Text("Capture the store's precise GPS coordinates for delivery planning.") }, confirmButton = { TextButton(onClick = { rationale = false; launcher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }) { Text("Continue") } }, dismissButton = { TextButton(onClick = { rationale = false }) { Text("Cancel") } })
     if (denied) AlertDialog(onDismissRequest = { denied = false }, title = { Text("Location permission denied") }, text = { Text("Allow precise location in app settings to add a store.") }, confirmButton = { TextButton(onClick = { denied = false; context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))) }) { Text("Settings") } }, dismissButton = { TextButton(onClick = { denied = false }) { Text("Close") } })
     if (gpsState.fix != null && gpsState.fix!!.accuracy > 25f && !gpsState.accepted) AlertDialog(onDismissRequest = {}, title = { Text("Low GPS accuracy") }, text = { Text("Current accuracy is ±${accuracy?.toInt()} m. Retry outdoors or use this fix.") }, confirmButton = { TextButton(onClick = { vm.useAnyway() }) { Text("Use anyway") } }, dismissButton = { TextButton(onClick = vm::checkSettings) { Text("Retry") } })
-    if (duplicate.isNotEmpty() || (error == "Possible duplicate store" && id == null)) AlertDialog(onDismissRequest = { duplicate = emptyList(); error = null }, title = { Text("Possible duplicate") }, text = { Text(duplicate.joinToString { it.name + " · " + it.phoneNumber }.ifBlank { "A similar store already exists" }) }, confirmButton = { TextButton(onClick = { scope.launch { try { api.createStore(true, StoreInput(name.trim(), size, address.trim().ifBlank { null }, phone.trim(), lat!!, lng!!, accuracy)); nav.popBackStack() } catch (e: Exception) { error = readable(e) }; duplicate = emptyList() } }) { Text("Save anyway") } }, dismissButton = { TextButton(onClick = { duplicate = emptyList(); error = null }) { Text("Cancel") } })
+    if (duplicate.isNotEmpty()) AlertDialog(onDismissRequest = { duplicate = emptyList(); error = null },
+        title = { Text("Possible duplicate") }, text = { Text(duplicate.joinToString { it.name + " · " + it.phoneNumber }) },
+        confirmButton = { TextButton(enabled = !busy, onClick = { save(confirmDuplicate = true) }) { Text("Save anyway") } },
+        dismissButton = { TextButton(onClick = { duplicate = emptyList(); error = null }) { Text("Cancel") } })
 }

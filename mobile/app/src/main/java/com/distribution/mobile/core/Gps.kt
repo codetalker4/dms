@@ -15,8 +15,10 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.CancellationException
 import javax.inject.Inject
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 data class GpsFix(val latitude: Double, val longitude: Double, val accuracy: Float)
 sealed interface LocationSettingsState {
@@ -35,6 +37,8 @@ class GpsCapture @Inject constructor(@ApplicationContext private val context: Co
             LocationSettingsState.Ready
         } catch (e: ResolvableApiException) {
             LocationSettingsState.ResolutionRequired(e.resolution)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             LocationSettingsState.Unavailable
         }
@@ -58,7 +62,9 @@ class GpsCapture @Inject constructor(@ApplicationContext private val context: Co
                         }
                     }
                 }
-                client.requestLocationUpdates(request, callback, context.mainLooper)
+                client.requestLocationUpdates(request, callback, context.mainLooper).addOnFailureListener { error ->
+                    if (continuation.isActive) continuation.resumeWithException(error)
+                }
                 continuation.invokeOnCancellation { client.removeLocationUpdates(callback) }
             }
         }

@@ -31,11 +31,18 @@ import retrofit2.http.*
 @Serializable data class CreateUser(val fullName: String, val userName: String, val phoneNumber: String, val password: String, val role: String)
 @Serializable data class CreatedId(val id: String)
 @Serializable data class DuplicateStore(val id: String, val name: String, val phoneNumber: String)
-@Serializable data class Problem(val title: String? = null, val detail: String? = null, val errors: Map<String, List<String>> = emptyMap(), val duplicates: List<DuplicateStore> = emptyList())
+@Serializable data class Problem(
+    val title: String? = null, val detail: String? = null, val code: String? = null,
+    val requestId: String? = null, val errors: Map<String, List<String>> = emptyMap(),
+    val duplicates: List<DuplicateStore> = emptyList(), val shortfalls: List<StockShortfall> = emptyList()
+)
 @Serializable data class StockShortfall(val sku: String, val requested: Int, val available: Int)
 @Serializable data class StockProblem(val title: String? = null, val shortfalls: List<StockShortfall> = emptyList())
+@Serializable data class Health(val status: String)
 
 interface Api {
+    @GET("health/ready") suspend fun readiness(): Health
+    @GET("health") suspend fun health(): Health
     @GET("api/v1/dispatch-point") suspend fun dispatchPoint(): DispatchPoint
     @PUT("api/v1/dispatch-point") suspend fun saveDispatchPoint(@Body body: DispatchPointInput): DispatchPoint
     @POST("api/v1/auth/login") suspend fun login(@Body body: LoginRequest): Session
@@ -65,7 +72,7 @@ interface Api {
     @GET("api/v1/allocations/pricing-preview") suspend fun pricePreview(@Query("storeId") storeId: String, @Query("productId") productId: String): PricePreview
     @GET("api/v1/me/allocations") suspend fun myAllocations(@Query("page") page: Int = 1): Page<Allocation>
     @GET("api/v1/me/allocations/{id}") suspend fun myAllocation(@Path("id") id: String): Allocation
-    @GET("api/v1/users") suspend fun users(@Query("role") role: String? = null): Page<User>
+    @GET("api/v1/users") suspend fun users(@Query("role") role: String? = null, @Query("page") page: Int = 1): Page<User>
     @POST("api/v1/users") suspend fun createUser(@Body body: CreateUser): CreatedId
     @PATCH("api/v1/users/{id}/status") suspend fun userStatus(@Path("id") id: String, @Body body: StatusInput): Response<Unit>
 }

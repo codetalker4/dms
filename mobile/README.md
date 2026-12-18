@@ -1,5 +1,9 @@
 # Distribution Android app
 
+For a physical phone on Wi-Fi, first verify `http://<PC-LAN-IP>:5080/health/ready` in the phone browser. Then build a debug APK with `gradlew.bat :app:assembleDebug "-Papi.baseUrl=http://<PC-LAN-IP>:5080/"`. For USB, run `adb reverse tcp:5080 tcp:5080` and use `http://localhost:5080/` in the debug build. Debug sign-in displays its server address. **Check connection** is available before signing in.
+
+**Share diagnostics** and **Clear diagnostics** are available on sign-in and Home. Debug builds keep diagnostics on the phone. Release builds send a restricted set of error events to the configured HTTPS API when a connection is available. The local queue holds up to 200 events for seven days, and it records no passwords, tokens, coordinates, or server response bodies. Run release builds and release unit tests with an explicit `-PapiBaseUrl=https://your-host/`.
+
 Stores, Allocations, and My Deliveries include interactive Leaflet map previews. Managers set the shared Dispatch Point from Home. Delivery details show stores ordered by distance from Dispatch Point and open the ordered route in Google Maps, split into consecutive legs when necessary. Maps require internet access for Leaflet assets and tiles. Override the tile endpoint with `-PmapTileUrl=https://your-tile-provider/{z}/{x}/{y}.png`; preserve OpenStreetMap attribution and follow the provider's usage terms.
 
 Open `mobile/` in Android Studio with JDK 17 and Android SDK 35 installed. Sync Gradle, then run `app` on an emulator. Start the backend with `scripts/run-api` from the repository root. Debug defaults to `http://10.0.2.2:5080/`; override it with `-Papi.baseUrl=...` or `mobile/local.properties` for a physical device. A release build requires `-PapiBaseUrl=https://your-host/`. Tokens are encrypted with an Android Keystore key and persisted in DataStore; backup is disabled.

@@ -51,7 +51,7 @@ public static class AllocationEndpoints
             var products=await db.Products.Where(p=>ids.Contains(p.Id)).ToDictionaryAsync(p=>p.Id);
             var shortfalls=totals.Where(t=>!products.ContainsKey(t.Key)||!products[t.Key].IsActive||products[t.Key].QuantityOnHand<t.Value)
                 .Select(t=>new{sku=products.TryGetValue(t.Key,out var p)?p.Sku:t.Key.ToString(),requested=t.Value,available=p?.QuantityOnHand??0}).ToList();
-            if(shortfalls.Count>0)throw new ApiError(409,"Insufficient stock",new(){["shortfalls"]=shortfalls});
+            if(shortfalls.Count>0)throw new ApiError(409,"Insufficient stock",new(){["shortfalls"]=shortfalls},"insufficient_stock");
             foreach(var t in totals) {var p=products[t.Key];p.QuantityOnHand-=t.Value;p.UpdatedAt=DateTime.UtcNow;p.UpdatedBy=Api.UserId(user);db.ProductStockHistory.Add(new ProductStockHistory{ProductId=p.Id,ChangeType=StockChangeType.Allocation,QuantityDelta=-t.Value,QuantityAfter=p.QuantityOnHand,ReferenceType="DeliveryAllocation",ReferenceId=id,CreatedBy=Api.UserId(user)});}
             allocation.Status=AllocationStatus.Assigned;allocation.AssignedAt=DateTime.UtcNow;allocation.UpdatedAt=DateTime.UtcNow;allocation.UpdatedBy=Api.UserId(user);
             await db.SaveChangesAsync();await tx.CommitAsync();return Results.Ok(allocation);

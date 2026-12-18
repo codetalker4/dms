@@ -1,0 +1,32 @@
+<resources>
+    <string name="error_offline">This phone is offline. Connect to Wi-Fi or mobile data and try again.</string>
+    <string name="error_dns">The server address could not be found. Check the address or contact support.</string>
+    <string name="error_unreachable">This phone can’t reach the server. Check the connection and try again.</string>
+    <string name="error_timeout">The server took too long to respond. Try again.</string>
+    <string name="error_tls">The app couldn’t verify the server’s secure connection. Check the phone’s date and time or contact support.</string>
+    <string name="error_network">The connection was interrupted. Check your network and try again.</string>
+    <string name="error_configuration">The app couldn’t use its configured server address. Check the app build and server address.</string>
+    <string name="error_invalid_response">The server sent an unexpected response. Check the app and server versions or contact support.</string>
+    <string name="error_session_storage">The app couldn’t read or save your sign-in on this phone. Reopen the app and try again.</string>
+    <string name="error_credentials">Couldn’t sign in. Check your username and password, or contact your manager if your account is locked.</string>
+    <string name="error_session_expired">Your session has expired. Sign in again to continue.</string>
+    <string name="error_permission">You don’t have permission to do this. Contact your manager if you need access.</string>
+    <string name="error_not_found">This information is no longer available. Go back and refresh the list.</string>
+    <string name="error_dispatch_missing">Dispatch Point hasn’t been set. Ask your manager to set it.</string>
+    <string name="error_rate_limited">Too many attempts. Wait a moment before trying again.</string>
+    <string name="error_rate_limited_seconds">Too many attempts. Try again in %1$d seconds.</string>
+    <string name="error_service">The service is temporarily unavailable. Try again shortly.</string>
+    <string name="error_server">The server couldn’t complete this request. Try again or share the support reference.</string>
+    <string name="error_write_unconfirmed">The app couldn’t confirm the change. Refresh and check whether it was saved before trying again.</string>
+    <string name="error_invalid_request">Check the information you entered and try again.</string>
+    <string name="error_duplicate_store">A similar store already exists. Review the matching stores before saving.</string>
+    <string name="error_insufficient_stock">There isn’t enough stock. Review the quantities before assigning.</string>
+    <string name="error_conflict">The information may have changed. Refresh before trying again.</string>
+    <string name="error_gps_timeout">The phone couldn’t get a GPS fix. Move outdoors and try again.</string>
+    <string name="error_gps_failed">The phone couldn’t capture its location. Check location settings and try again.</string>
+    <string name="error_map">The map couldn’t load. Check your connection and retry.</string>
+    <string name="error_navigation">This phone couldn’t open the directions. You can copy the link and open it on another device.</string>
+    <string name="error_export">The report downloaded, but the share screen couldn’t open. Try again.</string>
+    <string name="error_app">The app couldn’t complete this step. Try again or share the support reference.</string>
+    <string name="error_with_reference">%1$s\nSupport reference %2$s</string>
+</resources>

@@ -2,12 +2,9 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
-using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.HttpOverrides;
-using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Npgsql;
@@ -39,23 +36,23 @@ public partial class Program
             }};
         });
         b.Services.AddAuthorization(o=>{foreach(var p in Permissions.All) o.AddPolicy(p,x=>x.RequireClaim("permission",p));});
-        b.Services.AddRateLimiter(o=>{o.RejectionStatusCode=429;o.AddPolicy("auth",c=>RateLimitPartition.GetFixedWindowLimiter(c.Connection.RemoteIpAddress?.ToString()??"unknown",_=>new FixedWindowRateLimiterOptions{PermitLimit=15,Window=TimeSpan.FromMinutes(1)}));});
+        b.Services.AddRateLimiter(ApiDiagnostics.ConfigureLimits);
+        b.Services.AddHostedService<DiagnosticRetention>();
+        b.Logging.ClearProviders();
+        b.Logging.AddJsonConsole();
+        b.Logging.AddFilter("Microsoft.EntityFrameworkCore.Database.Command",LogLevel.None);
         b.Services.ConfigureHttpJsonOptions(o=>o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
         b.Services.AddProblemDetails(); b.Services.AddEndpointsApiExplorer(); b.Services.AddSwaggerGen();
         var app=b.Build();
-        var (key,issuer,audience)=ReadJwt(app.Configuration);
+        string key, issuer, audience;
+        try { (key,issuer,audience)=ReadJwt(app.Configuration); }
+        catch (InvalidOperationException error) {
+            app.Logger.LogCritical("API startup configuration error: {Reason}",error.Message);
+            Environment.ExitCode=1;
+            return;
+        }
         app.UseForwardedHeaders(new ForwardedHeadersOptions { ForwardedHeaders=ForwardedHeaders.XForwardedFor|ForwardedHeaders.XForwardedProto });
-        app.UseExceptionHandler(e=>e.Run(async c=>{
-            var err=c.Features.Get<IExceptionHandlerFeature>()?.Error;
-            var pg=err as PostgresException ?? err?.InnerException as PostgresException;
-            var status=err is ApiError a?a.Status:err is DbUpdateConcurrencyException||pg?.SqlState is "40001" or "23505"?409:500;
-            if(status==500) app.Logger.LogError(err,"Unhandled request error");
-            c.Response.StatusCode=status;
-            c.Response.ContentType="application/problem+json";
-            var pd=new ProblemDetails{Status=status,Title=err is ApiError or DbUpdateConcurrencyException?err.Message:status==409?"Concurrent operation or duplicate value; retry after refreshing":"Internal server error"};
-            if(err is ApiError ae && ae.Extra is not null) foreach(var x in ae.Extra) pd.Extensions[x.Key]=x.Value;
-            await c.Response.WriteAsJsonAsync(pd);
-        }));
+        ApiDiagnostics.Use(app);
         if(!app.Environment.IsDevelopment()){
             app.UseHsts();
             if(!string.IsNullOrWhiteSpace(app.Configuration["ASPNETCORE_HTTPS_PORT"]) || !string.IsNullOrWhiteSpace(app.Configuration["HTTPS_PORT"])) app.UseHttpsRedirection();
@@ -63,6 +60,7 @@ public partial class Program
         if(app.Environment.IsDevelopment()){app.UseSwagger();app.UseSwaggerUI();}
         app.UseRateLimiter();app.UseAuthentication();app.UseAuthorization();
         app.MapGet("/health",()=>Results.Ok(new{status="ok"}));
+        ApiDiagnostics.Map(app);
         if(migrateAndExit || (app.Environment.IsDevelopment() && app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))) {
             try {
                 await using var scope=app.Services.CreateAsyncScope();
@@ -94,11 +92,18 @@ public partial class Program
         return (key,issuer,audience);
     }
 }
-public sealed class ApiError(int status,string message,Dictionary<string,object>? extra=null):Exception(message)
-{public int Status=>status;public Dictionary<string,object>? Extra=>extra;}
+public sealed class ApiError(int status,string message,Dictionary<string,object>? extra=null,string? code=null):Exception(message)
+{public int Status=>status;public Dictionary<string,object>? Extra=>extra;public string? Code=>code;}
 public static class Api
 {
-    public static void Check(bool value,string message,int status=400) {if(!value)throw new ApiError(status,message);}
+    public static void Check(bool value,string message,int status=400,string? code=null) {if(!value)throw new ApiError(status,message,code:code);}
+    public static void Validate(params (string Field, bool Valid, string Message)[] fields)
+    {
+        var errors=fields.Where(x=>!x.Valid).GroupBy(x=>x.Field)
+            .ToDictionary(group=>group.Key,group=>group.Select(x=>x.Message).ToArray());
+        if(errors.Count>0) throw new ApiError(400,"Correct the highlighted fields.",
+            new(){["errors"]=errors},"validation_failed");
+    }
     public static Guid UserId(ClaimsPrincipal user)=>Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
     public static bool Money(decimal x)=>x>0&&x<=9999999999.99m&&decimal.Round(x,2)==x;
     public static object Page<T>(IEnumerable<T> items,int page,int pageSize,int count)=>new{items,page,pageSize,totalCount=count};
@@ -152,7 +157,7 @@ public static class AuthEndpoints
             var user=await users.FindByNameAsync(x.UserName);
             if(user==null||!user.IsActive||await users.IsLockedOutAsync(user)||!await users.CheckPasswordAsync(user,x.Password)) {
                 if(user!=null&&user.IsActive) await users.AccessFailedAsync(user);
-                throw new ApiError(401,"Invalid credentials or account locked");
+                throw new ApiError(401,"Invalid credentials or account locked",code:"credentials_rejected");
             }
             await users.ResetAccessFailedCountAsync(user);
             var issued=await Issue(user,users,db,issuer,audience,key,ctx);
@@ -184,12 +189,24 @@ public static class AuthEndpoints
         }).RequireAuthorization();
         var group=app.MapGroup("/api/v1/users");
         group.MapPost("/",async(CreateUserRequest x,UserManager<AppUser> users,RoleManager<AppRole> roles)=>{
-            Api.Check(x.FullName?.Trim().Length is >=2 and <=150 && !string.IsNullOrWhiteSpace(x.UserName) &&
-                !string.IsNullOrWhiteSpace(x.PhoneNumber) && x.Password?.Length>=8 &&
-                x.Role is "Manager" or "DeliveryExecutive", "Full name, username, phone number, password and role are required");
+            Api.Validate(("fullName",x.FullName?.Trim().Length is >=2 and <=150,"Enter a full name between 2 and 150 characters."),
+                ("userName",!string.IsNullOrWhiteSpace(x.UserName),"Enter a username."),
+                ("phoneNumber",!string.IsNullOrWhiteSpace(x.PhoneNumber),"Enter the phone number."),
+                ("password",x.Password?.Length>=8,"Enter at least 8 characters."),
+                ("role",x.Role is "Manager" or "DeliveryExecutive","Select an available role."));
             Api.Check(await roles.RoleExistsAsync(x.Role!),"Role unavailable");
             var u=new AppUser{Id=Guid.CreateVersion7(),FullName=x.FullName!.Trim(),UserName=x.UserName!.Trim(),PhoneNumber=x.PhoneNumber!.Trim(),LockoutEnabled=true};
-            var r=await users.CreateAsync(u,x.Password!);if(!r.Succeeded)throw new ApiError(400,string.Join("; ",r.Errors.Select(e=>e.Description)));
+            var r=await users.CreateAsync(u,x.Password!);
+            if(!r.Succeeded)
+                Api.Validate(r.Errors.Select(error=>(
+                    error.Code.StartsWith("Password",StringComparison.Ordinal)?"password":"userName",
+                    false,
+                    error.Code switch {
+                        "DuplicateUserName"=>"This username is already in use.",
+                        "InvalidUserName"=>"Use only letters, numbers, and supported username punctuation.",
+                        _ when error.Code.StartsWith("Password",StringComparison.Ordinal)=>error.Description,
+                        _=>"The account could not be created. Check the username and try again."
+                    })).ToArray());
             var assigned=await users.AddToRoleAsync(u,x.Role!);
             if(!assigned.Succeeded) {
                 await users.DeleteAsync(u);

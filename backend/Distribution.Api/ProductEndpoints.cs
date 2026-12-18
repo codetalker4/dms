@@ -15,9 +15,13 @@ public static class ProductEndpoints
     {
         var g=app.MapGroup("/api/v1/products");
         g.MapPost("/",async(CreateProduct x,ClaimsPrincipal user,DistributionDb db)=>{
-            Api.Check(!string.IsNullOrWhiteSpace(x.Sku)&&Regex.IsMatch(x.Sku,@"^[A-Za-z0-9_-]{3,50}$")&&x.Quantity>=0&&Api.Money(x.Price),"Invalid SKU, quantity, or price");
+            Api.Validate(("sku",!string.IsNullOrWhiteSpace(x.Sku)&&Regex.IsMatch(x.Sku,@"^[A-Za-z0-9_-]{3,50}$"),"Use 3 to 50 letters, numbers, hyphens or underscores."),
+                ("quantity",x.Quantity>=0,"Enter a whole quantity of zero or more."),
+                ("price",Api.Money(x.Price),"Enter a positive price with up to two decimal places."));
             ValidateName(x.Name,x.Description,x.UnitOfMeasure);
-            var sku=x.Sku.ToUpperInvariant();Api.Check(!await db.Products.AnyAsync(p=>p.Sku==sku),"SKU already exists",409);
+            var sku=x.Sku.ToUpperInvariant();
+            if(await db.Products.AnyAsync(p=>p.Sku==sku)) throw new ApiError(409,"SKU already exists.",
+                new(){["errors"]=new Dictionary<string,string[]>{{"sku",["This SKU is already in use."]}}},"duplicate_sku");
             var id=Api.UserId(user);var p=new Product(sku){Name=x.Name.Trim(),Description=x.Description?.Trim(),UnitOfMeasure=x.UnitOfMeasure.Trim(),QuantityOnHand=x.Quantity,DefaultPrice=x.Price,CreatedBy=id};
             await using var tx=await db.Database.BeginTransactionAsync();
             db.Products.Add(p);
@@ -33,7 +37,12 @@ public static class ProductEndpoints
         g.MapGet("/{id:guid}",async(Guid id,DistributionDb db)=>await db.Products.FindAsync(id) is { } p?Results.Ok(p):Results.NotFound()).RequireAuthorization(Permissions.ProductsRead);
         g.MapPut("/{id:guid}",async(Guid id,JsonElement body,ClaimsPrincipal user,DistributionDb db)=>{
             Api.Check(body.ValueKind==JsonValueKind.Object&&!body.EnumerateObject().Any(p=>string.Equals(p.Name,"sku",StringComparison.OrdinalIgnoreCase)),"SKU is immutable");
-            var x=body.Deserialize<UpdateProduct>(new JsonSerializerOptions(JsonSerializerDefaults.Web));Api.Check(x!=null&&Api.Money(x.DefaultPrice),"Invalid price");ValidateName(x!.Name,x.Description,x.UnitOfMeasure);
+            UpdateProduct? x;
+            try { x=body.Deserialize<UpdateProduct>(JsonSerializerOptions.Web); }
+            catch(JsonException) { throw new ApiError(400,"The product details could not be read."); }
+            Api.Check(x!=null,"Enter the product details.");
+            Api.Validate(("defaultPrice",Api.Money(x!.DefaultPrice),"Enter a positive price with up to two decimal places."));
+            ValidateName(x.Name,x.Description,x.UnitOfMeasure);
             var p=await db.Products.FindAsync(id);Api.Check(p!=null,"Product not found",404);
             var old=p!.DefaultPrice;p.Name=x.Name.Trim();p.Description=x.Description?.Trim();p.UnitOfMeasure=x.UnitOfMeasure.Trim();p.DefaultPrice=x.DefaultPrice;p.UpdatedAt=DateTime.UtcNow;p.UpdatedBy=Api.UserId(user);
             await using var tx=await db.Database.BeginTransactionAsync();
@@ -41,10 +50,14 @@ public static class ProductEndpoints
             await db.SaveChangesAsync();await tx.CommitAsync();return Results.Ok(p);
         }).RequireAuthorization(Permissions.ProductsUpdate);
         g.MapPost("/{id:guid}/stock-adjustments",async(Guid id,StockAdjustment x,ClaimsPrincipal user,DistributionDb db)=>{
-            Api.Check(x.Delta.HasValue!=x.NewQuantity.HasValue&&!string.IsNullOrWhiteSpace(x.Reason),"Supply delta or newQuantity and reason");
+            Api.Validate(("delta",x.Delta.HasValue!=x.NewQuantity.HasValue,"Enter one stock adjustment amount."),
+                ("reason",!string.IsNullOrWhiteSpace(x.Reason),"Enter a reason for the adjustment."));
             await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
             var p=await db.Products.FindAsync(id);Api.Check(p!=null,"Product not found",404);
-            var next=x.NewQuantity??checked(p!.QuantityOnHand+x.Delta!.Value);Api.Check(next>=0,"Insufficient stock",409);
+            var total=x.NewQuantity??((long)p!.QuantityOnHand+x.Delta!.Value);
+            Api.Check(total>=0,"This adjustment would reduce stock below zero.",409,"insufficient_stock");
+            Api.Validate(("delta",total<=int.MaxValue,"This adjustment would exceed the maximum stock quantity."));
+            var next=(int)total;
             var delta=next-p!.QuantityOnHand;p.QuantityOnHand=next;p.UpdatedAt=DateTime.UtcNow;p.UpdatedBy=Api.UserId(user);
             db.ProductStockHistory.Add(new ProductStockHistory{ProductId=id,ChangeType=StockChangeType.Adjustment,QuantityDelta=delta,QuantityAfter=next,Reason=x.Reason.Trim(),CreatedBy=Api.UserId(user)});
             await db.SaveChangesAsync();await tx.CommitAsync();return Results.Ok(p);
@@ -54,5 +67,7 @@ public static class ProductEndpoints
         }).RequireAuthorization(Permissions.ProductsUpdate);
     }
     private static void ValidateName(string name,string? description,string unit)
-        =>Api.Check(!string.IsNullOrWhiteSpace(name)&&name.Trim().Length<=150&&(description==null||description.Length<=500)&&!string.IsNullOrWhiteSpace(unit)&&unit.Trim().Length<=20,"Invalid product fields");
+        =>Api.Validate(("name",!string.IsNullOrWhiteSpace(name)&&name.Trim().Length<=150,"Enter a name of up to 150 characters."),
+            ("description",description is null || description.Length<=500,"Use 500 characters or fewer."),
+            ("unitOfMeasure",!string.IsNullOrWhiteSpace(unit)&&unit.Trim().Length<=20,"Enter a unit of up to 20 characters."));
 }

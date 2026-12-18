@@ -144,7 +144,9 @@ gh workflow run ci.yml --ref main
 gh run list --workflow ci.yml --limit 3
 ```
 
-The manual CI run first tests the backend, then publishes on the runner, copies the release to `/opt/distribution/releases/<commit SHA>`, runs migrations and seed, switches `/opt/distribution/current`, restarts the service, and checks `/health`. Watch the new run under **GitHub → Actions → CI**. A failed migration leaves the running application release unchanged. A failed restart or health check restores the previous application release; database migrations are not automatically rolled back.
+The manual CI run first tests the backend, then publishes on the runner, copies the release to `/opt/distribution/releases/<commit SHA>`, runs migrations and seed, switches `/opt/distribution/current`, restarts the service, and checks `/health/ready`. Watch the new run under **GitHub → Actions → CI**. A failed migration leaves the running application release unchanged. A failed restart or health check restores the previous application release; database migrations are not automatically rolled back.
+
+For a support reference with 32 hexadecimal characters, search the API journal by request ID with `sudo journalctl -u distribution-api.service --no-pager | rg -F '<request-id>'`. If the reference is a hyphenated UUID, look it up in `client_diagnostics.id` using an authorized database account. The corresponding `request_id` can link a diagnostic to a server log when the original request reached the API. Reports recorded during a full outage arrive after the phone reconnects to the API.
 
 After the run succeeds, check the API from your PC:
 

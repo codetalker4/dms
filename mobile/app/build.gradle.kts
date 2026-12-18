@@ -1,4 +1,6 @@
 import java.util.Properties
+import java.net.URI
+import com.android.build.api.variant.BuildConfigField
 
 plugins {
     id("com.android.application")
@@ -12,6 +14,17 @@ plugins {
 val localProperties = Properties()
 val localPropertiesFile = rootProject.file("local.properties")
 if (localPropertiesFile.exists()) localPropertiesFile.inputStream().use { localProperties.load(it) }
+
+fun checkedApiUrl(value: String, release: Boolean): String {
+    val uri = runCatching { URI(value) }.getOrNull()
+    require(uri != null && uri.host != null && uri.userInfo == null && uri.query == null &&
+        uri.fragment == null && (uri.port == -1 || uri.port in 1..65535) &&
+        (uri.scheme == "https" || !release && uri.scheme == "http") && value.endsWith('/') &&
+        (!release || !uri.host.endsWith(".invalid"))) {
+        "Set a valid API URL ending in / using -Papi.baseUrl (debug) or -PapiBaseUrl (HTTPS release)."
+    }
+    return uri.toASCIIString()
+}
 
 android {
     namespace = "com.distribution.mobile"
@@ -30,19 +43,23 @@ android {
             val url = providers.gradleProperty("api.baseUrl").orNull
                 ?: localProperties.getProperty("api.baseUrl")
                 ?: "http://10.0.2.2:5080/"
-            buildConfigField("String", "API_BASE_URL", "\"$url\"")
+            buildConfigField("String", "API_BASE_URL", "\"${checkedApiUrl(url, false)}\"")
         }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            buildConfigField("String", "API_BASE_URL", "\"${providers.gradleProperty("apiBaseUrl").orElse("https://example.invalid/").get()}\"")
         }
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" } }
+}
+
+androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+    val url = providers.gradleProperty("apiBaseUrl").orElse("").map { checkedApiUrl(it, true) }
+    variant.buildConfigFields.put("API_BASE_URL", url.map { BuildConfigField("String", "\"$it\"", null) })
 }
 
 kapt { correctErrorTypes = true }
@@ -69,6 +86,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("com.google.android.gms:play-services-location:21.3.0")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
