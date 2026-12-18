@@ -44,6 +44,15 @@ public class Store:Audited
     public float GpsAccuracyMeters {get;set;} public DateTime GpsCapturedAt {get;set;}=DateTime.UtcNow;
     public bool IsActive {get;set;}=true;
 }
+public class DispatchPoint
+{
+    public int Id {get;set;}=1;
+    public string Name {get;set;}="Dispatch Point";
+    public double Latitude {get;set;}
+    public double Longitude {get;set;}
+    public DateTime UpdatedAt {get;set;}=DateTime.UtcNow;
+    public Guid UpdatedBy {get;set;}
+}
 public class Product:Audited
 {
     public string Sku {get;private set;}="";
@@ -89,6 +98,9 @@ public class AllocationStop
     public Guid Id {get;set;}=Guid.CreateVersion7(); public Guid AllocationId {get;set;}
     public Guid StoreId {get;set;} public int Sequence {get;set;}
     public List<AllocationItem> Items {get;set;}=[];
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped] public string? StoreName {get;set;}
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped] public double? Latitude {get;set;}
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped] public double? Longitude {get;set;}
 }
 public class AllocationItem
 {

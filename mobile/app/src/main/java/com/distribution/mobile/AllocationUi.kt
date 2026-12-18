@@ -1,6 +1,8 @@
 package com.distribution.mobile
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -15,19 +17,26 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import retrofit2.HttpException
 import java.time.LocalDate
+import androidx.compose.ui.platform.LocalContext
 
 @Composable fun AllocationList(api: Api, own: Boolean, nav: NavHostController) {
     var list by remember { mutableStateOf<Page<Allocation>?>(null) }; var error by remember { mutableStateOf<String?>(null) }; var reload by remember { mutableIntStateOf(0) }; var page by rememberSaveable { mutableIntStateOf(1) }
+    var dispatch by remember { mutableStateOf<DispatchPoint?>(null) }
+    LaunchedEffect(Unit) { try { dispatch = api.dispatchPoint() } catch (_: Exception) {} }
     LaunchedEffect(own, reload, page) { list = null; try { list = if (own) api.myAllocations(page) else api.allocations(page); error = null } catch (e: Exception) { error = readable(e) } }
     Screen(if (own) "My Deliveries" else "Allocations", { nav.popBackStack() }) {
         if (!own) Button(onClick = { nav.navigate("allocation/new") }) { Text("Create allocation") }
         ErrorNotice(error) { reload++ }; if (list == null && error == null) CircularProgressIndicator(); if (list?.items?.isEmpty() == true) Text("No allocations")
-        list?.let { result -> LazyColumn(Modifier.weight(1f)) { items(result.items) { a -> ListItem(headlineContent = { Text(a.deliveryDate) }, supportingContent = { Text(a.status) }, modifier = Modifier.clickable { nav.navigate("allocation/${a.id}") }) } }; Row { if (page > 1) TextButton(onClick = { page-- }) { Text("Previous") }; if (page * result.pageSize < result.totalCount) TextButton(onClick = { page++ }) { Text("Next") } } }
+        list?.let { result -> LazyColumn(Modifier.weight(1f)) { items(result.items) { a -> ListItem(headlineContent = { Text(a.deliveryDate) }, supportingContent = { Text(a.status) }, modifier = Modifier.clickable { nav.navigate("allocation/${a.id}") }) } }; Row { if (page > 1) TextButton(onClick = { page-- }) { Text("Previous") }; if (page * result.pageSize < result.totalCount) TextButton(onClick = { page++ }) { Text("Next") } }; MapPanel(listOfNotNull(dispatch?.pin()) + result.items.flatMap { a -> a.stops.mapNotNull { it.pin() } }.distinctBy { it.id }, nav, if (own) "My Deliveries map" else "Allocations map") }
     }
 }
 
 @Composable fun AllocationDetail(api: Api, user: User, nav: NavHostController, id: String) {
     val scope = rememberCoroutineScope(); val own = !user.can("allocations.read")
+    val context = LocalContext.current
+    var dispatch by remember { mutableStateOf<DispatchPoint?>(null) }
+    var legIndex by rememberSaveable(id) { mutableIntStateOf(0) }
+    LaunchedEffect(id) { try { dispatch = api.dispatchPoint() } catch (_: Exception) {} }
     var allocation by remember { mutableStateOf<Allocation?>(null) }; var error by remember { mutableStateOf<String?>(null) }; var reload by remember { mutableIntStateOf(0) }; var action by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(id, reload) { try { allocation = if (own) api.myAllocation(id) else api.allocation(id); error = null } catch (e: Exception) { error = readable(e) } }
     Screen("Allocation", { nav.popBackStack() }) {
@@ -35,7 +44,39 @@ import java.time.LocalDate
         allocation?.let { a ->
             Text("${a.deliveryDate} · ${a.status}", style = MaterialTheme.typography.headlineSmall)
             a.notes?.let { Text(it) }
-            LazyColumn(Modifier.weight(1f)) { items(a.stops.sortedBy { it.sequence }) { stop -> Column { Text("${stop.sequence}. ${stop.storeName ?: stop.storeId}", style = MaterialTheme.typography.titleMedium); stop.items.forEach { line -> Text("${line.sku ?: line.productId} × ${line.quantity} · ₹${line.unitPrice}") } } } }
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                a.stops.sortedBy { it.sequence }.forEach { stop ->
+                    Text("${stop.sequence}. ${stop.storeName ?: stop.storeId}", style = MaterialTheme.typography.titleMedium)
+                    stop.items.forEach { line -> Text("${line.sku ?: line.productId} × ${line.quantity} · ₹${line.unitPrice}") }
+                }
+                val pins = a.stops.mapNotNull { it.pin() }
+                val origin = dispatch?.pin()
+                val mapPins = if (own && origin != null) DeliveryRoutes.ordered(origin, pins) else pins
+                MapPanel(listOfNotNull(origin) + mapPins, nav, if (own) "Delivery route" else "Allocation map", route = own && origin != null)
+                if (own) {
+                    if (origin == null) Text("Dispatch Point has not been set")
+                    else {
+                        val ordered = DeliveryRoutes.ordered(origin, pins)
+                        Text("Suggested order by distance from Dispatch Point")
+                        ordered.forEachIndexed { index, pin ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("${index + 1}. ${pin.label} · ${"%.1f".format(DeliveryRoutes.distanceKm(origin, pin))} km", modifier = Modifier.weight(1f))
+                                TextButton(onClick = { openMaps(context, DeliveryRoutes.url(listOf(origin, pin))) }) { Text("Navigate") }
+                            }
+                        }
+                        val appLegs = DeliveryRoutes.legs(origin, ordered, 10)
+                        val browserLegs = DeliveryRoutes.legs(origin, ordered, 4)
+                        val hasMaps = remember { try { context.packageManager.getPackageInfo("com.google.android.apps.maps", 0); true } catch (_: Exception) { false } }
+                        val legs = if (hasMaps) appLegs else browserLegs
+                        if (legs.isNotEmpty()) Text("Google Maps leg ${legIndex.coerceAtMost(legs.lastIndex) + 1} of ${legs.size}")
+                        if (appLegs.isNotEmpty()) Button(onClick = {
+                            val index = legIndex.coerceAtMost(legs.lastIndex)
+                            openMaps(context, DeliveryRoutes.url(legs[index]), hasMaps)
+                            legIndex = (index + 1).coerceAtMost(legs.lastIndex)
+                        }) { Text(if (legIndex == 0) "Open route in Google Maps" else "Open next leg in Google Maps") }
+                    }
+                }
+            }
             if (user.can("allocations.update")) { if (a.status == "Draft") { Button(onClick = { nav.navigate("allocation/$id/edit") }) { Text("Edit draft") }; Button(onClick = { action = "assign" }) { Text("Assign") } }; if (a.status != "Cancelled") OutlinedButton(onClick = { action = "cancel" }) { Text("Cancel allocation") } }
         }
     }

@@ -23,7 +23,9 @@ import retrofit2.http.*
 @Serializable data class PriceEvent(val changedAt: String, @Serializable(with = MoneySerializer::class) val oldPrice: String? = null, @Serializable(with = MoneySerializer::class) val newPrice: String, val changedBy: String? = null)
 @Serializable data class PricePreview(@Serializable(with = MoneySerializer::class) val defaultPrice: String, @Serializable(with = MoneySerializer::class) val storePrice: String? = null, @Serializable(with = MoneySerializer::class) val effectivePrice: String? = null)
 @Serializable data class AllocationItem(val id: String? = null, val productId: String, val sku: String? = null, val quantity: Int, @Serializable(with = MoneySerializer::class) val defaultPriceSnapshot: String? = null, @Serializable(with = MoneySerializer::class) val unitPrice: String? = null, val saveAsStorePrice: Boolean = false)
-@Serializable data class AllocationStop(val id: String? = null, val storeId: String, val storeName: String? = null, val sequence: Int, val items: List<AllocationItem>)
+@Serializable data class AllocationStop(val id: String? = null, val storeId: String, val storeName: String? = null, val sequence: Int, val items: List<AllocationItem>, val latitude: Double? = null, val longitude: Double? = null)
+@Serializable data class DispatchPoint(val id: Int = 1, val name: String = "Dispatch Point", val latitude: Double, val longitude: Double)
+@Serializable data class DispatchPointInput(val latitude: Double, val longitude: Double)
 @Serializable data class Allocation(val id: String, val deliveryExecutiveId: String, val deliveryDate: String, val status: String, val notes: String? = null, val stops: List<AllocationStop> = emptyList())
 @Serializable data class AllocationInput(val deliveryExecutiveId: String, val deliveryDate: String, val notes: String?, val stops: List<AllocationStop>)
 @Serializable data class CreateUser(val fullName: String, val userName: String, val phoneNumber: String, val password: String, val role: String)
@@ -34,6 +36,8 @@ import retrofit2.http.*
 @Serializable data class StockProblem(val title: String? = null, val shortfalls: List<StockShortfall> = emptyList())
 
 interface Api {
+    @GET("api/v1/dispatch-point") suspend fun dispatchPoint(): DispatchPoint
+    @PUT("api/v1/dispatch-point") suspend fun saveDispatchPoint(@Body body: DispatchPointInput): DispatchPoint
     @POST("api/v1/auth/login") suspend fun login(@Body body: LoginRequest): Session
     @POST("api/v1/auth/logout") suspend fun logout(@Body body: RefreshRequest): Response<Unit>
     @GET("api/v1/auth/me") suspend fun me(): User

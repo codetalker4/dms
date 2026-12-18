@@ -19,9 +19,9 @@ public static class AllocationEndpoints
         }).RequireAuthorization(Permissions.AllocationsCreate);
         g.MapGet("/",async(DateOnly? date,Guid? executiveId,AllocationStatus? status,DistributionDb db,int page=1,int pageSize=20)=>{
             var q=db.DeliveryAllocations.AsNoTracking().AsQueryable();if(date.HasValue)q=q.Where(a=>a.DeliveryDate==date.Value);if(executiveId.HasValue)q=q.Where(a=>a.DeliveryExecutiveId==executiveId.Value);if(status.HasValue)q=q.Where(a=>a.Status==status.Value);
-            var (pg,size)=Api.Paging(page,pageSize);var count=await q.CountAsync();var items=await q.OrderByDescending(a=>a.DeliveryDate).Skip((pg-1)*size).Take(size).ToListAsync();return Results.Ok(Api.Page(items,pg,size,count));
+            var (pg,size)=Api.Paging(page,pageSize);var count=await q.CountAsync();var items=await q.OrderByDescending(a=>a.DeliveryDate).Skip((pg-1)*size).Take(size).Include(a=>a.Stops).ToListAsync();await Enrich(items,db);return Results.Ok(Api.Page(items,pg,size,count));
         }).RequireAuthorization(Permissions.AllocationsRead);
-        g.MapGet("/{id:guid}",async(Guid id,DistributionDb db)=>await db.DeliveryAllocations.AsNoTracking().Include(a=>a.Stops).ThenInclude(s=>s.Items).SingleOrDefaultAsync(a=>a.Id==id) is { } a?Results.Ok(a):Results.NotFound()).RequireAuthorization(Permissions.AllocationsRead);
+        g.MapGet("/{id:guid}",async(Guid id,DistributionDb db)=>{var a=await db.DeliveryAllocations.AsNoTracking().Include(a=>a.Stops).ThenInclude(s=>s.Items).SingleOrDefaultAsync(a=>a.Id==id);if(a is null)return Results.NotFound();await Enrich([a],db);return Results.Ok(a);}).RequireAuthorization(Permissions.AllocationsRead);
         g.MapPut("/{id:guid}",async(Guid id,AllocationInput x,ClaimsPrincipal user,DistributionDb db)=>{
             await using var tx=await db.Database.BeginTransactionAsync();
             var current=await db.DeliveryAllocations.Include(a=>a.Stops).ThenInclude(s=>s.Items).SingleOrDefaultAsync(a=>a.Id==id);
@@ -72,9 +72,16 @@ public static class AllocationEndpoints
         var own=app.MapGroup("/api/v1/me/allocations").RequireAuthorization(Permissions.AllocationsReadOwn);
         own.MapGet("/",async(ClaimsPrincipal user,DistributionDb db,int page=1,int pageSize=20)=>{
             var uid=Api.UserId(user);var q=db.DeliveryAllocations.AsNoTracking().Where(a=>a.DeliveryExecutiveId==uid&&a.Status==AllocationStatus.Assigned);
-            var (pg,size)=Api.Paging(page,pageSize);var count=await q.CountAsync();var items=await q.OrderByDescending(a=>a.DeliveryDate).Skip((pg-1)*size).Take(size).ToListAsync();return Results.Ok(Api.Page(items,pg,size,count));
+            var (pg,size)=Api.Paging(page,pageSize);var count=await q.CountAsync();var items=await q.OrderByDescending(a=>a.DeliveryDate).Skip((pg-1)*size).Take(size).Include(a=>a.Stops).ToListAsync();await Enrich(items,db);return Results.Ok(Api.Page(items,pg,size,count));
         });
-        own.MapGet("/{id:guid}",async(Guid id,ClaimsPrincipal user,DistributionDb db)=>await db.DeliveryAllocations.AsNoTracking().Include(a=>a.Stops).ThenInclude(s=>s.Items).SingleOrDefaultAsync(a=>a.Id==id&&a.DeliveryExecutiveId==Api.UserId(user)&&a.Status==AllocationStatus.Assigned) is { } a?Results.Ok(a):Results.NotFound());
+        own.MapGet("/{id:guid}",async(Guid id,ClaimsPrincipal user,DistributionDb db)=>{var a=await db.DeliveryAllocations.AsNoTracking().Include(a=>a.Stops).ThenInclude(s=>s.Items).SingleOrDefaultAsync(a=>a.Id==id&&a.DeliveryExecutiveId==Api.UserId(user)&&a.Status==AllocationStatus.Assigned);if(a is null)return Results.NotFound();await Enrich([a],db);return Results.Ok(a);});
+    }
+    private static async Task Enrich(IEnumerable<DeliveryAllocation> allocations,DistributionDb db)
+    {
+        var stops=allocations.SelectMany(a=>a.Stops).ToArray();
+        var ids=stops.Select(s=>s.StoreId).Distinct().ToArray();
+        var stores=await db.Stores.AsNoTracking().Where(s=>ids.Contains(s.Id)).Select(s=>new{s.Id,s.Name,s.Latitude,s.Longitude}).ToDictionaryAsync(s=>s.Id);
+        foreach(var stop in stops)if(stores.TryGetValue(stop.StoreId,out var store)){stop.StoreName=store.Name;stop.Latitude=store.Latitude;stop.Longitude=store.Longitude;}
     }
     private static async Task<DeliveryAllocation> Build(AllocationInput x,Guid actor,DistributionDb db)
     {

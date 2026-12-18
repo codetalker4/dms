@@ -1,5 +1,7 @@
 # Distribution Android app
 
+Stores, Allocations, and My Deliveries include interactive Leaflet map previews. Managers set the shared Dispatch Point from Home. Delivery details show stores ordered by distance from Dispatch Point and open the ordered route in Google Maps, split into consecutive legs when necessary. Maps require internet access for Leaflet assets and tiles. Override the tile endpoint with `-PmapTileUrl=https://your-tile-provider/{z}/{x}/{y}.png`; preserve OpenStreetMap attribution and follow the provider's usage terms.
+
 Open `mobile/` in Android Studio with JDK 17 and Android SDK 35 installed. Sync Gradle, then run `app` on an emulator. Start the backend with `scripts/run-api` from the repository root. Debug defaults to `http://10.0.2.2:5080/`; override it with `-Papi.baseUrl=...` or `mobile/local.properties` for a physical device. A release build requires `-PapiBaseUrl=https://your-host/`. Tokens are encrypted with an Android Keystore key and persisted in DataStore; backup is disabled.
 
 Run `./gradlew test assembleDebug` on macOS/Linux or `gradlew.bat test assembleDebug` on Windows. The wrapper scripts and JAR are included. Workspace-local JDK 17 and Android SDK 35 were used to compile and package `app/build/outputs/apk/debug/app-debug.apk`. Two allocation and money serialization unit tests passed in both debug and release test variants. No emulator or device test was run.

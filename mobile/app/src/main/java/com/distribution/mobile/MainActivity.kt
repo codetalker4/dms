@@ -59,6 +59,8 @@ private val errorJson = Json { ignoreUnknownKeys = true }
             NavHost(nav, startDestination = "home") {
                 composable("home") { HomeScreen(user!!, nav) { scope.launch { val refresh = tokens.refresh(); try { if (refresh != null) api.logout(RefreshRequest(refresh)) } catch (_: Exception) {}; tokens.clear(); user = null } } }
                 composable("stores") { StoresScreen(api, user!!, nav) }
+                composable("dispatch-point") { DispatchPointEditor(api, nav) }
+                composable("full-map") { FullMap(nav) }
                 composable("store/new") { StoreForm(api, nav, null) }
                 composable("store/{id}") { entry -> StoreDetail(api, user!!, nav, entry.arguments?.getString("id") ?: "") }
                 composable("store/{id}/edit") { entry -> StoreForm(api, nav, entry.arguments?.getString("id")) }
@@ -99,6 +101,7 @@ private val errorJson = Json { ignoreUnknownKeys = true }
         Text("Hello, ${user.fullName}", style = MaterialTheme.typography.headlineSmall)
         Text(user.roles.joinToString())
         destinations.filter { user.can(it.first) }.forEach { (_, item) -> Button(onClick = { nav.navigate(item.second) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(item.first) } }
+        if (user.can("allocations.update")) OutlinedButton(onClick = { nav.navigate("dispatch-point") }) { Text("Set Dispatch Point") }
         OutlinedButton(onClick = logout, modifier = Modifier.fillMaxWidth()) { Text("Log out") }
     }
 }

@@ -23,6 +23,7 @@ android {
         versionCode = 1
         versionName = "0.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "MAP_TILE_URL", "\"${providers.gradleProperty("mapTileUrl").orElse("https://tile.openstreetmap.org/{z}/{x}/{y}.png").get()}\"")
     }
     buildTypes {
         debug {

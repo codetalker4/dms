@@ -9,6 +9,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.IntentSenderRequest
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -43,6 +45,7 @@ import java.util.Locale
         data?.let { result ->
             LazyColumn(modifier = Modifier.weight(1f)) { items(result.items) { store -> ListItem(headlineContent = { Text(store.name) }, supportingContent = { Text("${store.sizeCategory} · ${store.phoneNumber}") }, modifier = Modifier.clickable { nav.navigate("store/${store.id}") }) } }
             Row { if (page > 1) TextButton(onClick = { page-- }) { Text("Previous") }; Text("Page $page"); if (page * result.pageSize < result.totalCount) TextButton(onClick = { page++ }) { Text("Next") } }
+            MapPanel(result.items.map { it.pin() }, nav, "Stores map")
         }
     }
 }
@@ -51,15 +54,18 @@ import java.util.Locale
     var store by remember { mutableStateOf<Store?>(null) }; var error by remember { mutableStateOf<String?>(null) }; var reload by remember { mutableIntStateOf(0) }; var confirm by remember { mutableStateOf(false) }; val scope = rememberCoroutineScope(); val context = LocalContext.current
     LaunchedEffect(id, reload) { try { store = api.store(id); error = null } catch (e: Exception) { error = readable(e) } }
     Screen("Store", { nav.popBackStack() }) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ErrorNotice(error) { reload++ }; if (store == null && error == null) CircularProgressIndicator()
         store?.let { s ->
             Text(s.name, style = MaterialTheme.typography.headlineSmall); Text(s.sizeCategory); Text(s.phoneNumber); s.address?.let { Text(it) }
             Text(String.format(Locale.US, "%.6f, %.6f", s.latitude, s.longitude)); Text("GPS accuracy: ±${s.gpsAccuracyMeters ?: "?"} m")
             OutlinedButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:${s.latitude},${s.longitude}?q=${s.latitude},${s.longitude}"))) }) { Text("Open in Maps") }
+            MapPanel(listOf(s.pin()), nav, "Store location")
             if (user.can("stores.update")) {
                 Button(onClick = { nav.navigate("store/$id/edit") }) { Text("Edit") }
                 OutlinedButton(onClick = { confirm = true }) { Text(if (s.isActive) "Deactivate" else "Activate") }
             }
+        }
         }
     }
     if (confirm && store != null) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("Change store status?") }, confirmButton = { TextButton(onClick = { scope.launch { try { api.storeStatus(id, StatusInput(!store!!.isActive)); reload++ } catch (e: Exception) { error = readable(e) }; confirm = false } }) { Text("Confirm") } }, dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } })
