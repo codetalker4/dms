@@ -1,0 +1,54 @@
+let map, tiles, markers, routeLine, data, selected;
+const stores = new Map();
+function fitAll() {
+  const bounds = data.points.map(p => [p.lat, p.lon]);
+  if (bounds.length === 1) map.setView(bounds[0], 15);
+  else if (bounds.length > 1) {
+    const size = map.getSize();
+    const padding = Math.min(48, size.x / 4, size.y / 4);
+    map.fitBounds(bounds, {padding: [padding, padding], maxZoom: 15});
+  } else map.setView(data.center, 4);
+}
+function pinIcon(id, index) {
+  const dispatch = id === "dispatch";
+  const size = id === selected ? 32 : 24;
+  return L.divIcon({className: "pin" + (dispatch ? " dispatch" : "") + (id === selected ? " selected" : ""),
+    html: dispatch ? "&#8962;" : data.numbered ? String(index) : "&#9679;",
+    iconSize: [size, size], iconAnchor: [size / 2, size / 2]});
+}
+function selectPin(id) {
+  selected = id;
+  stores.forEach(({marker, index}, key) => marker.setIcon(pinIcon(key, index)));
+  if (!data.interactive && stores.has(id)) map.panTo(stores.get(id).marker.getLatLng());
+}
+function render(next) {
+  data = next;
+  if (!map) {
+    const active = data.interactive;
+    map = L.map("map", {zoomControl: false, attributionControl: false, dragging: active,
+      touchZoom: active, doubleClickZoom: active, scrollWheelZoom: active, boxZoom: active, keyboard: active});
+    tiles = L.tileLayer(data.tileUrl, {maxZoom: 19});
+    let loaded = 0, failed = 0;
+    tiles.on("loading", () => { loaded = 0; failed = 0; });
+    tiles.on("tileload", () => { loaded++; MapEvents.tileState(true); });
+    tiles.on("tileerror", () => { failed++; });
+    tiles.on("load", () => { if (!loaded && failed) MapEvents.tileState(false); });
+    map.on("click", e => MapEvents.background(e.latlng.lat, e.latlng.lng));
+    markers = L.layerGroup().addTo(map);
+    new ResizeObserver(() => { map.invalidateSize(); }).observe(document.getElementById("map"));
+  }
+  markers.clearLayers();
+  stores.clear();
+  let index = 0;
+  data.points.forEach(p => {
+    if (p.id !== "dispatch") index++;
+    const marker = L.marker([p.lat, p.lon], {title: p.label, keyboard: data.interactive,
+      icon: pinIcon(p.id, index)}).addTo(markers);
+    marker.on("click", () => MapEvents.pin(p.id));
+    stores.set(p.id, {marker, index});
+  });
+  if (data.line && data.points.length > 1)
+    L.polyline(data.points.map(p => [p.lat, p.lon]), {color: "#265d3e", dashArray: "6,6", weight: 3}).addTo(markers);
+  fitAll();
+  if (!map.hasLayer(tiles)) tiles.addTo(map);
+}

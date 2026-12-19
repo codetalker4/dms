@@ -8,3 +8,5 @@
 6. The API is a single pragmatic project with entity, EF, and endpoint files rather than separate Domain/Application/Infrastructure assemblies. Domain rules such as price precedence are pure functions and have unit tests. This keeps the initial implementation small but leaves a layering refactor for growth.
 7. The initial Android client uses Compose screen state and Hilt-injected services. Full MVVM coverage, offline caching, and the requested third-party chart library are deferred until the device build and core flows can be verified.
 8. The previous container-based local setup was removed. Native PostgreSQL and `dotnet run` are the supported development workflow. Bootstrap scripts create the database and user-secrets; integration tests create isolated native databases.
+
+9. Bundle Leaflet 1.9.4 with the Android app. Public OpenStreetMap raster tiles are for development and light use. For production volume, configure a hosted or self-hosted provider with Gradle properties `mapTileUrl`, `mapAttribution`, and `mapContact`. The WebView identifies the app on requests, uses normal HTTP caching and requests only visible map tiles.

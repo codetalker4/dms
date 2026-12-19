@@ -31,7 +31,7 @@ import retrofit2.HttpException
 import java.util.Locale
 import kotlin.math.*
 
-data class MapPin(val id: String, val label: String, val latitude: Double, val longitude: Double)
+data class MapPin(val id: String, val label: String, val latitude: Double, val longitude: Double, val phone: String? = null)
 
 object DeliveryRoutes {
     fun distanceKm(a: MapPin, b: MapPin): Double {
@@ -66,12 +66,12 @@ object DeliveryRoutes {
 
 fun AllocationStop.pin(): MapPin? = if (latitude != null && longitude != null) MapPin(storeId, storeName ?: storeId, latitude, longitude) else null
 fun DispatchPoint.pin() = MapPin("dispatch", name, latitude, longitude)
-fun Store.pin() = MapPin(id, name, latitude, longitude)
+fun Store.pin() = MapPin(id, name, latitude, longitude, phoneNumber)
 
 @Composable fun MapPanel(pins: List<MapPin>, nav: NavHostController, title: String, modifier: Modifier = Modifier, route: Boolean = false) {
     var expanded by remember { mutableStateOf(false) }
     Box(modifier.fillMaxWidth().aspectRatio(1f)) {
-        if (pins.isEmpty()) Text("No locations to show") else EmbeddedMap(pins, Modifier.fillMaxSize(), route = route)
+        if (pins.isEmpty()) Text("No locations to show") else EmbeddedMap(pins, Modifier.fillMaxSize(), route = route, interactive = false)
         Box(Modifier.matchParentSize().clickable(role = Role.Button) { expanded = true }.semantics {
             contentDescription = "$title. Double tap to expand"
         })
@@ -81,64 +81,6 @@ fun Store.pin() = MapPin(id, name, latitude, longitude)
     }
     if (expanded) Dialog(onDismissRequest = { expanded = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Screen(title, { expanded = false }) { EmbeddedMap(pins, Modifier.fillMaxSize(), route = route) }
-    }
-}
-
-@Composable fun EmbeddedMap(pins: List<MapPin>, modifier: Modifier = Modifier, onTap: ((Double, Double) -> Unit)? = null, route: Boolean = false) {
-    val context = LocalContext.current
-    val tap by rememberUpdatedState(onTap)
-    var error by remember { mutableStateOf<String?>(null) }
-    var attempt by remember { mutableIntStateOf(0) }
-    val points = remember(pins) {
-        JSONArray().apply { pins.forEach { put(JSONObject().put("label",it.label).put("lat",it.latitude).put("lon",it.longitude)) } }
-            .toString().replace("<", "\\u003c")
-    }
-    val html = remember(points, onTap != null, route) { """<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"><style>html,body,#map{height:100%;margin:0}</style></head><body><div id="map"></div><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script>
-        const points=$points;
-        const reportFailure=()=>{location.href='dispatch-point://map-error';};
-        if(typeof L==='undefined'){reportFailure();}else{
-        const map=L.map('map').setView([20.5937,78.9629],4);
-        const tiles=L.tileLayer(${JSONObject.quote(BuildConfig.MAP_TILE_URL)},{attribution:'&copy; OpenStreetMap contributors',maxZoom:19}).addTo(map);
-        let anyTileLoaded=false;
-        tiles.on('tileload',()=>{anyTileLoaded=true;});
-        tiles.on('tileerror',()=>{if(!anyTileLoaded)setTimeout(()=>{if(!anyTileLoaded)reportFailure();},500);});
-        const bounds=[];points.forEach((p,i)=>{let marker=L.marker([p.lat,p.lon]);${if (route) "if(i>0)marker=L.marker([p.lat,p.lon],{icon:L.divIcon({html:'<b style=\"background:white;padding:4px;border-radius:50%\">'+i+'</b>',className:'',iconSize:[24,24]})});" else ""}const label=document.createElement('span');label.textContent=p.label;marker.addTo(map).bindPopup(label);bounds.push([p.lat,p.lon]);});
-        ${if (route) "if(bounds.length>1)L.polyline(bounds,{color:'#265D3E',weight:3,dashArray:'6,6'}).addTo(map);" else ""}
-        if(bounds.length===1)map.setView(bounds[0],14);else if(bounds.length>1)map.fitBounds(bounds,{padding:[25,25]});
-        ${if (onTap != null) "map.on('click',e=>{location.href='dispatch-point://select?lat='+e.latlng.lat+'&lon='+e.latlng.lng;});" else ""}
-        }</script></body></html>""" }
-    Column {
-        ErrorNotice(error) { error = null; attempt++ }
-        key(attempt) {
-            AndroidView(factory = { WebView(context).apply {
-                settings.javaScriptEnabled = true
-                settings.allowFileAccess = false
-                settings.allowContentAccess = false
-                settings.userAgentString += " DistributionMobile/" + BuildConfig.VERSION_NAME
-                webViewClient = object : WebViewClient() {
-                    override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean {
-                        val uri = request.url
-                        if (request.isForMainFrame && uri.scheme == "dispatch-point") {
-                            when (uri.host) {
-                                "map-error" -> if (error == null) error = Diagnostics.message(Diagnostics.deviceFailure("map_unavailable", Operation.MAP))
-                                "select" -> {
-                                    val lat = uri.getQueryParameter("lat")?.toDoubleOrNull()
-                                    val lon = uri.getQueryParameter("lon")?.toDoubleOrNull()
-                                    if (lat != null && lon != null && lat in -90.0..90.0 && lon in -180.0..180.0)
-                                        tap?.invoke(lat, lon)
-                                }
-                            }
-                        }
-                        return true
-                    }
-                }
-            } }, modifier = modifier, onRelease = { it.destroy() }, update = { view ->
-                if (view.tag != html) {
-                    view.tag = html
-                    view.loadDataWithBaseURL("https://localhost/", html, "text/html", "UTF-8", null)
-                }
-            })
-        }
     }
 }
 
