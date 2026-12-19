@@ -21,8 +21,12 @@ data class DispatchLookup(val point: DispatchPoint? = null, val failure: AppFail
 @Composable fun dispatchLookup(api: Api, reload: Int): DispatchLookup {
     var state by remember { mutableStateOf(DispatchLookup(loading = true)) }
     LaunchedEffect(api, reload) {
-        state = try { DispatchLookup(api.dispatchPoint()) }
-        catch (error: Exception) { DispatchLookup(failure = Diagnostics.failure(error, Operation.DISPATCH_POINT)) }
+        state = try { DispatchLookup(api.readDispatchPoint()) }
+        catch (error: Exception) {
+            val failure = Diagnostics.failure(error, Operation.DISPATCH_POINT)
+            if (failure.code == "dispatch_point_missing") DispatchLookup()
+            else DispatchLookup(failure = failure.copy(message = regionMessage(failure)))
+        }
     }
     return state
 }
@@ -32,10 +36,11 @@ data class DispatchLookup(val point: DispatchPoint? = null, val failure: AppFail
     var page by rememberSaveable { mutableIntStateOf(1) }
     var list by remember(own, page) { mutableStateOf<Page<Allocation>?>(null) }
     var error by remember(own, page) { mutableStateOf<String?>(null) }
-    val dispatch = dispatchLookup(api, reload)
+    var mapReload by remember { mutableIntStateOf(0) }
+    val dispatch = dispatchLookup(api, mapReload)
     LaunchedEffect(own, reload, page) {
         try { list = if (own) api.myAllocations(page) else api.allocations(page); error = null }
-        catch (failure: Exception) { error = readable(failure, if (own) Operation.DELIVERIES else Operation.ALLOCATIONS) }
+        catch (failure: Exception) { error = regionError(failure, if (own) Operation.DELIVERIES else Operation.ALLOCATIONS) }
     }
     val title = if (own) "My Deliveries" else "Allocations"
     val pins = list?.items.orEmpty().flatMap { a -> a.stops.mapNotNull { it.pin() } }.distinctBy { it.id }
@@ -53,13 +58,16 @@ data class DispatchLookup(val point: DispatchPoint? = null, val failure: AppFail
                 val index = list?.items?.indexOfFirst { a -> a.stops.any { it.storeId == id } } ?: -1
                 if (index >= 0) scope.launch { state.scrollToItem(index + 1) }
             }, if (user.can("allocations.update")) ({ nav.navigate("dispatch-point") }) else null,
-                { reload++ }, dataError = error.takeIf { list == null }, own = own)
+                { mapReload++; if (list == null && error != null) reload++ }, dataError = error.takeIf { list == null }, own = own)
         }) {
             LazyColumn(state = state, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
-                    ErrorNotice(error) { reload++ }
+                    RegionNotice(error) { reload++ }
                     if (list == null && error == null) CircularProgressIndicator()
-                    if (list?.items?.isEmpty() == true) Text(if (own) "No deliveries assigned" else "No allocations")
+                    if (list?.items?.isEmpty() == true && error == null) {
+                        if (own) EmptyRegion("No deliveries assigned", "Deliveries assigned to you will appear here.")
+                        else EmptyRegion("No allocations")
+                    }
                 }
                 list?.let { result ->
                     items(result.items, key = { it.id }) { a ->
@@ -76,13 +84,14 @@ data class DispatchLookup(val point: DispatchPoint? = null, val failure: AppFail
 @Composable fun AllocationDetail(api: Api, user: User, nav: NavHostController, id: String) {
     val scope = rememberCoroutineScope(); val own = !user.can("allocations.read")
     var allocation by remember { mutableStateOf<Allocation?>(null) }; var error by remember { mutableStateOf<String?>(null) }; var reload by remember { mutableIntStateOf(0) }; var action by remember { mutableStateOf<String?>(null) }
-    val dispatch = dispatchLookup(api, reload)
+    var mapReload by remember { mutableIntStateOf(0) }
+    val dispatch = dispatchLookup(api, mapReload)
     var busy by remember { mutableStateOf(false) }
     var unconfirmed by remember { mutableStateOf(false) }
     var shortfalls by remember { mutableStateOf<List<StockShortfall>>(emptyList()) }
     LaunchedEffect(id, reload) {
         try { allocation = if (own) api.myAllocation(id) else api.allocation(id); error = null; unconfirmed = false }
-        catch (failure: Exception) { error = readable(failure, if (own) Operation.DELIVERIES else Operation.ALLOCATIONS) }
+        catch (failure: Exception) { error = regionError(failure, if (own) Operation.DELIVERIES else Operation.ALLOCATIONS, detail = true) }
     }
     val pins = allocation?.stops.orEmpty().mapNotNull { it.pin() }
     val origin = dispatch.point?.pin()
@@ -98,11 +107,11 @@ data class DispatchLookup(val point: DispatchPoint? = null, val failure: AppFail
                 val index = stops.indexOfFirst { it.storeId == store }
                 if (index >= 0) scope.launch { state.scrollToItem(index + 1) }
             }, if (user.can("allocations.update")) ({ nav.navigate("dispatch-point") }) else null,
-                { reload++ }, dataError = error.takeIf { allocation == null }, own = own, route = own && origin != null)
+                { mapReload++; if (allocation == null && error != null) reload++ }, dataError = error.takeIf { allocation == null }, own = own, route = own && origin != null)
         }) {
             LazyColumn(state = state, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
-                    ErrorNotice(error) { reload++ }
+                    RegionNotice(error) { reload++ }
                     if (allocation == null && error == null) CircularProgressIndicator()
                     allocation?.let { Text("${it.deliveryDate} · ${it.status}", style = MaterialTheme.typography.headlineSmall) }
                     allocation?.notes?.let { Text(it) }

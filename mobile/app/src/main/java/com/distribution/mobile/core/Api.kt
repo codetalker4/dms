@@ -43,7 +43,7 @@ import retrofit2.http.*
 interface Api {
     @GET("health/ready") suspend fun readiness(): Health
     @GET("health") suspend fun health(): Health
-    @GET("api/v1/dispatch-point") suspend fun dispatchPoint(): DispatchPoint
+    @GET("api/v1/dispatch-point") suspend fun dispatchPoint(): Response<DispatchPoint>
     @PUT("api/v1/dispatch-point") suspend fun saveDispatchPoint(@Body body: DispatchPointInput): DispatchPoint
     @POST("api/v1/auth/login") suspend fun login(@Body body: LoginRequest): Session
     @POST("api/v1/auth/logout") suspend fun logout(@Body body: RefreshRequest): Response<Unit>

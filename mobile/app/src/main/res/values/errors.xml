@@ -9,7 +9,7 @@
     <string name="error_invalid_response">The server sent an unexpected response. Check the app and server versions or contact support.</string>
     <string name="error_session_storage">The app couldn’t read or save your sign-in on this phone. Reopen the app and try again.</string>
     <string name="error_credentials">Couldn’t sign in. Check your username and password, or contact your manager if your account is locked.</string>
-    <string name="error_session_expired">Your session has expired. Sign in again to continue.</string>
+    <string name="error_session_expired">Session expired. Please sign in again.</string>
     <string name="error_permission">You don’t have permission to do this. Contact your manager if you need access.</string>
     <string name="error_not_found">This information is no longer available. Go back and refresh the list.</string>
     <string name="error_dispatch_missing">Dispatch Point hasn’t been set. Ask your manager to set it.</string>

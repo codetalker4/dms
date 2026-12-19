@@ -21,6 +21,6 @@ API errors use `application/problem+json` with `status`, `title`, a stable `code
 
 Diagnostics accepts a JSON array of 1 to 20 events, up to 32 KiB total. Each event contains `id` (UUID), `occurredAt` (UTC), `appVersion`, `operation`, `code`, and optional `status` and `requestId`. The server only accepts known operation and error codes. A 204 acknowledges the entire batch, including duplicate event IDs. The server deletes events after 30 days.
 
-`GET /dispatch-point` returns 404 until a manager sets it. `PUT /dispatch-point` takes `{ latitude, longitude }`. Allocation responses include each stop's current store name and coordinates for maps; writes still use `storeId` and `sequence`.
+`GET /dispatch-point` returns 204 No Content until a manager sets it. `PUT /dispatch-point` takes `{ latitude, longitude }`. Allocation responses include each stop's current store name and coordinates for maps; writes still use `storeId` and `sequence`.
 
 Store creation may return 409 with `duplicates` in `ProblemDetails.extensions`; retry with `?confirmDuplicate=true` after user confirmation. Allocation assignment may return 409 with `shortfalls` in the extensions. Product SKU is immutable; including `sku` in an update returns 400.

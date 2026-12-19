@@ -80,9 +80,9 @@ fun Store.pin() = MapPin(id, name, latitude, longitude, phoneNumber)
     LaunchedEffect(reload) {
         loading = true
         try {
-            val point = api.dispatchPoint()
-            latitude = point.latitude
-            longitude = point.longitude
+            val point = api.readDispatchPoint()
+            latitude = point?.latitude
+            longitude = point?.longitude
             error = null
             unconfirmed = false
         } catch (failure: Exception) {

@@ -34,9 +34,10 @@ import java.util.Locale
     var page by rememberSaveable { mutableIntStateOf(1) }; var data by remember(search, size, page) { mutableStateOf<Page<Store>?>(null) }; var error by remember(search, size, page) { mutableStateOf<String?>(null) }; var reload by remember { mutableIntStateOf(0) }
     LaunchedEffect(search, size, page, reload) {
         try { data = api.stores(search.takeIf { it.isNotBlank() }, size.takeUnless { it == "All" }, page = page); error = null }
-        catch (failure: Exception) { error = readable(failure, Operation.STORES) }
+        catch (failure: Exception) { error = regionError(failure, Operation.STORES) }
     }
-    val dispatch = dispatchLookup(api, reload)
+    var mapReload by remember { mutableIntStateOf(0) }
+    val dispatch = dispatchLookup(api, mapReload)
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -51,7 +52,7 @@ import java.util.Locale
         ListWithMapLayout(map = {
             MapPanel("Stores map", data?.items.orEmpty().map { it.pin() }, dispatch, data == null,
                 selected, select, if (user.can("allocations.update")) ({ nav.navigate("dispatch-point") }) else null,
-                { reload++ }, dataError = error.takeIf { data == null })
+                { mapReload++; if (data == null && error != null) reload++ }, dataError = error.takeIf { data == null })
         }) {
             LazyColumn(Modifier.fillMaxSize(), state = listState, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
@@ -62,9 +63,9 @@ import java.util.Locale
                             FilterChip(size == it, onClick = { size = it; page = 1 }, label = { Text(it) })
                         }
                     }
-                    ErrorNotice(error) { reload++ }
+                    RegionNotice(error) { reload++ }
                     if (data == null && error == null) CircularProgressIndicator()
-                    if (data?.items?.isEmpty() == true) Text("No stores found")
+                    if (data?.items?.isEmpty() == true) EmptyRegion("No stores found")
                 }
                 data?.let { result ->
                     items(result.items, key = { it.id }) { store ->
@@ -83,17 +84,18 @@ import java.util.Locale
     var store by remember { mutableStateOf<Store?>(null) }; var error by remember { mutableStateOf<String?>(null) }; var reload by remember { mutableIntStateOf(0) }; var confirm by remember { mutableStateOf(false) }; val scope = rememberCoroutineScope(); val context = LocalContext.current
     var busy by remember { mutableStateOf(false) }
     var unconfirmed by remember { mutableStateOf(false) }
-    LaunchedEffect(id, reload) { try { store = api.store(id); error = null; unconfirmed = false } catch (e: Exception) { error = readable(e, Operation.STORES) } }
-    val dispatch = dispatchLookup(api, reload)
+    LaunchedEffect(id, reload) { try { store = api.store(id); error = null; unconfirmed = false } catch (e: Exception) { error = regionError(e, Operation.STORES, detail = true) } }
+    var mapReload by remember { mutableIntStateOf(0) }
+    val dispatch = dispatchLookup(api, mapReload)
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     Screen("Store", { nav.popBackStack() }) {
         ListWithMapLayout(map = {
             MapPanel("Store map", listOfNotNull(store?.pin()), dispatch, store == null, selected, { selected = it },
                 if (user.can("allocations.update")) ({ nav.navigate("dispatch-point") }) else null,
-                { reload++ }, dataError = error.takeIf { store == null })
+                { mapReload++; if (store == null && error != null) reload++ }, dataError = error.takeIf { store == null })
         }) {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) { item {
-        ErrorNotice(error) { reload++ }; if (store == null && error == null) CircularProgressIndicator()
+        RegionNotice(error) { reload++ }; if (store == null && error == null) CircularProgressIndicator()
         store?.let { s ->
             Text(s.name, style = MaterialTheme.typography.headlineSmall); Text(s.sizeCategory); Text(s.phoneNumber); s.address?.let { Text(it) }
             Text(String.format(Locale.US, "%.6f, %.6f", s.latitude, s.longitude)); Text("GPS accuracy: ±${s.gpsAccuracyMeters ?: "?"} m")

@@ -122,3 +122,44 @@ fun distanceLabel(origin: MapPin, pin: MapPin) =
         if (page * data.pageSize < data.totalCount) TextButton(onClick = { change(page + 1) }) { Text("Next") }
     }
 }
+
+suspend fun Api.readDispatchPoint(): DispatchPoint? {
+    val response = dispatchPoint()
+    response.requireSuccess()
+    return if (response.code() == 204) null else response.body() ?: throw InvalidServerResponse()
+}
+
+fun regionMessage(failure: AppFailure, detail: Boolean = false): String = when {
+    failure.status == 403 -> "You don't have access to this."
+    failure.status in listOf(404, 410) && detail -> "This item is no longer available."
+    failure.status in listOf(404, 410) -> "Couldn't load data. Try again."
+    (failure.status ?: 0) in 500..599 -> "Something went wrong on our side. Try again."
+    failure.code in setOf("offline", "dns", "unreachable", "timeout", "network_error") -> "Can't reach the server. Check your connection."
+    else -> failure.message
+}
+
+fun regionError(error: Exception, operation: Operation, detail: Boolean = false): String {
+    val failure = Diagnostics.failure(error, operation)
+    if (!detail && failure.status in listOf(404, 410))
+        android.util.Log.w("DistributionMap", "Collection unavailable for ${operation.wireName}, HTTP ${failure.status}")
+    return regionMessage(failure, detail)
+}
+
+@Composable fun RegionNotice(message: String?, retry: () -> Unit) {
+    if (message == null) return
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Icon(Icons.Default.Info, null)
+            Text(message)
+            if (message != "You don't have access to this.") OutlinedButton(onClick = retry) { Text("Retry") }
+        }
+    }
+}
+
+@Composable fun EmptyRegion(title: String, subtitle: String? = null) {
+    Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(Icons.Default.Place, null)
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        subtitle?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+    }
+}

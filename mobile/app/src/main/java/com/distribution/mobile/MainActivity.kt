@@ -54,7 +54,7 @@ private val darkScheme = darkColorScheme(primary = androidx.compose.ui.graphics.
     var canRetrySession by remember { mutableStateOf(false) }
     var signingOut by remember { mutableStateOf(false) }
     var signOutError by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(tokens) { tokens.invalidations.collect { count -> if (count > 0) { user = null; sessionMessage = "Session expired. Sign in again." } } }
+    LaunchedEffect(tokens) { tokens.invalidations.collect { count -> if (count > 0) { user = null; sessionMessage = "Session expired. Please sign in again." } } }
     LaunchedEffect(restoreAttempt) {
         starting = true
         canRetrySession = false
