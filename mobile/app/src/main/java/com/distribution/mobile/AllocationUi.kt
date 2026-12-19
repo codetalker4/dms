@@ -16,10 +16,10 @@ import com.distribution.mobile.core.*
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
-private data class DispatchLookup(val point: DispatchPoint? = null, val failure: AppFailure? = null)
+data class DispatchLookup(val point: DispatchPoint? = null, val failure: AppFailure? = null, val loading: Boolean = false)
 
-@Composable private fun dispatchLookup(api: Api, reload: Int): DispatchLookup {
-    var state by remember { mutableStateOf(DispatchLookup()) }
+@Composable fun dispatchLookup(api: Api, reload: Int): DispatchLookup {
+    var state by remember { mutableStateOf(DispatchLookup(loading = true)) }
     LaunchedEffect(api, reload) {
         state = try { DispatchLookup(api.dispatchPoint()) }
         catch (error: Exception) { DispatchLookup(failure = Diagnostics.failure(error, Operation.DISPATCH_POINT)) }
@@ -27,7 +27,7 @@ private data class DispatchLookup(val point: DispatchPoint? = null, val failure:
     return state
 }
 
-@Composable fun AllocationList(api: Api, own: Boolean, nav: NavHostController) {
+@Composable fun AllocationList(api: Api, user: User, own: Boolean, nav: NavHostController) {
     var reload by remember { mutableIntStateOf(0) }
     var page by rememberSaveable { mutableIntStateOf(1) }
     var list by remember(own, page) { mutableStateOf<Page<Allocation>?>(null) }
@@ -37,11 +37,39 @@ private data class DispatchLookup(val point: DispatchPoint? = null, val failure:
         try { list = if (own) api.myAllocations(page) else api.allocations(page); error = null }
         catch (failure: Exception) { error = readable(failure, if (own) Operation.DELIVERIES else Operation.ALLOCATIONS) }
     }
-    Screen(if (own) "My Deliveries" else "Allocations", { nav.popBackStack() }) {
-        if (!own) Button(onClick = { nav.navigate("allocation/new") }) { Text("Create allocation") }
-        ErrorNotice(error) { reload++ }; if (list == null && error == null) CircularProgressIndicator(); if (list?.items?.isEmpty() == true) Text("No allocations")
-        dispatch.failure?.let { ErrorNotice(Diagnostics.message(it), if (it.code == "dispatch_point_missing") null else ({ reload++ })) }
-        list?.let { result -> LazyColumn(Modifier.weight(1f)) { items(result.items) { a -> ListItem(headlineContent = { Text(a.deliveryDate) }, supportingContent = { Text(a.status) }, modifier = Modifier.clickable { nav.navigate("allocation/${a.id}") }) } }; Row { if (page > 1) TextButton(onClick = { page-- }) { Text("Previous") }; if (page * result.pageSize < result.totalCount) TextButton(onClick = { page++ }) { Text("Next") } }; MapPanel(listOfNotNull(dispatch.point?.pin()) + result.items.flatMap { a -> a.stops.mapNotNull { it.pin() } }.distinctBy { it.id }, nav, if (own) "My Deliveries map" else "Allocations map") }
+    val title = if (own) "My Deliveries" else "Allocations"
+    val pins = list?.items.orEmpty().flatMap { a -> a.stops.mapNotNull { it.pin() } }.distinctBy { it.id }
+    val origin = dispatch.point?.pin()
+    val mapPins = if (own && origin != null) DeliveryRoutes.ordered(origin, pins) else pins
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    val state = androidx.compose.foundation.lazy.rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    Screen(title, { nav.popBackStack() }, actions = {
+        if (!own && user.can("allocations.create")) AddAction("Create allocation") { nav.navigate("allocation/new") }
+    }) {
+        ListWithMapLayout(map = {
+            MapPanel("$title map", mapPins, dispatch, list == null, selected, { id ->
+                selected = id
+                val index = list?.items?.indexOfFirst { a -> a.stops.any { it.storeId == id } } ?: -1
+                if (index >= 0) scope.launch { state.scrollToItem(index + 1) }
+            }, if (user.can("allocations.update")) ({ nav.navigate("dispatch-point") }) else null,
+                { reload++ }, dataError = error.takeIf { list == null }, own = own)
+        }) {
+            LazyColumn(state = state, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                item {
+                    ErrorNotice(error) { reload++ }
+                    if (list == null && error == null) CircularProgressIndicator()
+                    if (list?.items?.isEmpty() == true) Text(if (own) "No deliveries assigned" else "No allocations")
+                }
+                list?.let { result ->
+                    items(result.items, key = { it.id }) { a ->
+                        ListItem(headlineContent = { Text(a.deliveryDate) }, supportingContent = { Text(a.status) },
+                            modifier = Modifier.clickable { nav.navigate("allocation/${a.id}") })
+                    }
+                    item { PageFooter(page, result) { page = it } }
+                }
+            }
+        }
     }
 }
 
@@ -56,29 +84,52 @@ private data class DispatchLookup(val point: DispatchPoint? = null, val failure:
         try { allocation = if (own) api.myAllocation(id) else api.allocation(id); error = null; unconfirmed = false }
         catch (failure: Exception) { error = readable(failure, if (own) Operation.DELIVERIES else Operation.ALLOCATIONS) }
     }
-    Screen(if (own) "Delivery" else "Allocation", { nav.popBackStack() }) {
-        ErrorNotice(error) { reload++ }; if (allocation == null && error == null) CircularProgressIndicator()
-        allocation?.let { a ->
-            Text("${a.deliveryDate} · ${a.status}", style = MaterialTheme.typography.headlineSmall)
-            a.notes?.let { Text(it) }
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                a.stops.sortedBy { it.sequence }.forEach { stop ->
-                    Text("${stop.sequence}. ${stop.storeName ?: stop.storeId}", style = MaterialTheme.typography.titleMedium)
-                    stop.items.forEach { line -> Text("${line.sku ?: line.productId} × ${line.quantity} · ₹${line.unitPrice}") }
+    val pins = allocation?.stops.orEmpty().mapNotNull { it.pin() }
+    val origin = dispatch.point?.pin()
+    val mapPins = if (own && origin != null) DeliveryRoutes.ordered(origin, pins) else pins
+    val title = if (own) "Delivery" else "Allocation"
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    val state = androidx.compose.foundation.lazy.rememberLazyListState()
+    val stops = allocation?.stops.orEmpty().sortedBy { it.sequence }
+    Screen(title, { nav.popBackStack() }) {
+        ListWithMapLayout(map = {
+            MapPanel("$title map", mapPins, dispatch, allocation == null, selected, { store ->
+                selected = store
+                val index = stops.indexOfFirst { it.storeId == store }
+                if (index >= 0) scope.launch { state.scrollToItem(index + 1) }
+            }, if (user.can("allocations.update")) ({ nav.navigate("dispatch-point") }) else null,
+                { reload++ }, dataError = error.takeIf { allocation == null }, own = own, route = own && origin != null)
+        }) {
+            LazyColumn(state = state, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                item {
+                    ErrorNotice(error) { reload++ }
+                    if (allocation == null && error == null) CircularProgressIndicator()
+                    allocation?.let { Text("${it.deliveryDate} · ${it.status}", style = MaterialTheme.typography.headlineSmall) }
+                    allocation?.notes?.let { Text(it) }
                 }
-                val pins = a.stops.mapNotNull { it.pin() }
-                val origin = dispatch.point?.pin()
-                val mapPins = if (own && origin != null) DeliveryRoutes.ordered(origin, pins) else pins
-                MapPanel(listOfNotNull(origin) + mapPins, nav, if (own) "Delivery route" else "Allocation map", route = own && origin != null)
-                dispatch.failure?.let { ErrorNotice(Diagnostics.message(it), if (it.code == "dispatch_point_missing") null else ({ reload++ })) }
-                if (own) {
-                    if (origin != null) Text("Suggested order by distance from Dispatch Point")
-                    DeliveryNavigation(id, origin?.takeIf { pins.size == a.stops.size }, mapPins)
-                    if (pins.size != a.stops.size) Text("Some stores are missing GPS coordinates. Ask your manager to update their locations.")
+                items(stops, key = { it.storeId }) { stop ->
+                    OutlinedCard(onClick = { selected = stop.storeId }, modifier = Modifier.fillMaxWidth(),
+                        border = rowBorder(selected == stop.storeId)) { Column(Modifier.padding(12.dp)) {
+                        Text("${stop.sequence}. ${stop.storeName ?: stop.storeId}", style = MaterialTheme.typography.titleMedium)
+                        stop.items.forEach { Text("${it.sku ?: it.productId} × ${it.quantity} · ₹${it.unitPrice}") }
+                    } }
                 }
-                shortfalls.forEach { Text("${it.sku}: requested ${it.requested}, available ${it.available}") }
+                allocation?.let { a -> item {
+                    if (own) {
+                        if (origin != null) Text("Suggested order by distance from Dispatch Point")
+                        DeliveryNavigation(id, origin?.takeIf { pins.size == a.stops.size }, mapPins)
+                        if (pins.size != a.stops.size) Text("Some stores are missing GPS coordinates. Ask your manager to update their locations.")
+                    }
+                    shortfalls.forEach { Text("${it.sku}: requested ${it.requested}, available ${it.available}") }
+                    if (user.can("allocations.update")) {
+                        if (a.status == "Draft") {
+                            Button(enabled = !busy && !unconfirmed, onClick = { nav.navigate("allocation/$id/edit") }) { Text("Edit draft") }
+                            Button(enabled = !busy && !unconfirmed, onClick = { action = "assign" }) { Text("Assign") }
+                        }
+                        if (a.status != "Cancelled") OutlinedButton(enabled = !busy && !unconfirmed, onClick = { action = "cancel" }) { Text("Cancel allocation") }
+                    }
+                } }
             }
-            if (user.can("allocations.update")) { if (a.status == "Draft") { Button(enabled = !busy && !unconfirmed, onClick = { nav.navigate("allocation/$id/edit") }) { Text("Edit draft") }; Button(enabled = !busy && !unconfirmed, onClick = { action = "assign" }) { Text("Assign") } }; if (a.status != "Cancelled") OutlinedButton(enabled = !busy && !unconfirmed, onClick = { action = "cancel" }) { Text("Cancel allocation") } }
         }
     }
     action?.let { selected -> AlertDialog(

@@ -68,22 +68,6 @@ fun AllocationStop.pin(): MapPin? = if (latitude != null && longitude != null) M
 fun DispatchPoint.pin() = MapPin("dispatch", name, latitude, longitude)
 fun Store.pin() = MapPin(id, name, latitude, longitude, phoneNumber)
 
-@Composable fun MapPanel(pins: List<MapPin>, nav: NavHostController, title: String, modifier: Modifier = Modifier, route: Boolean = false) {
-    var expanded by remember { mutableStateOf(false) }
-    Box(modifier.fillMaxWidth().aspectRatio(1f)) {
-        if (pins.isEmpty()) Text("No locations to show") else EmbeddedMap(pins, Modifier.fillMaxSize(), route = route, interactive = false)
-        Box(Modifier.matchParentSize().clickable(role = Role.Button) { expanded = true }.semantics {
-            contentDescription = "$title. Double tap to expand"
-        })
-        IconButton(onClick = { expanded = true }, modifier = Modifier.align(Alignment.TopEnd)) {
-            Icon(Icons.Default.Fullscreen, "Expand map")
-        }
-    }
-    if (expanded) Dialog(onDismissRequest = { expanded = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Screen(title, { expanded = false }) { EmbeddedMap(pins, Modifier.fillMaxSize(), route = route) }
-    }
-}
-
 @Composable fun DispatchPointEditor(api: Api, nav: NavHostController) {
     val scope = rememberCoroutineScope()
     var latitude by remember { mutableStateOf<Double?>(null) }

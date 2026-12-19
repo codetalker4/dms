@@ -36,17 +36,45 @@ import java.util.Locale
         try { data = api.stores(search.takeIf { it.isNotBlank() }, size.takeUnless { it == "All" }, page = page); error = null }
         catch (failure: Exception) { error = readable(failure, Operation.STORES) }
     }
-    Screen("Stores", { nav.popBackStack() }) {
-        OutlinedTextField(search, { search = it; page = 1 }, label = { Text("Search stores") }, modifier = Modifier.fillMaxWidth())
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { listOf("All", "Small", "Medium", "Large").forEach { FilterChip(size == it, onClick = { size = it; page = 1 }, label = { Text(it) }) } }
-        if (user.can("stores.create")) Button(onClick = { nav.navigate("store/new") }) { Text("Add store") }
-        ErrorNotice(error) { reload++ }
-        if (data == null && error == null) CircularProgressIndicator()
-        if (data?.items?.isEmpty() == true) Text("No stores found")
-        data?.let { result ->
-            LazyColumn(modifier = Modifier.weight(1f)) { items(result.items) { store -> ListItem(headlineContent = { Text(store.name) }, supportingContent = { Text("${store.sizeCategory} · ${store.phoneNumber}") }, modifier = Modifier.clickable { nav.navigate("store/${store.id}") }) } }
-            Row { if (page > 1) TextButton(onClick = { page-- }) { Text("Previous") }; Text("Page $page"); if (page * result.pageSize < result.totalCount) TextButton(onClick = { page++ }) { Text("Next") } }
-            MapPanel(result.items.map { it.pin() }, nav, "Stores map")
+    val dispatch = dispatchLookup(api, reload)
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val select: (String?) -> Unit = { id ->
+        selected = id
+        val index = data?.items?.indexOfFirst { it.id == id } ?: -1
+        if (index >= 0) scope.launch { listState.scrollToItem(index + 1) }
+    }
+    Screen("Stores", { nav.popBackStack() }, actions = {
+        if (user.can("stores.create")) AddAction("Add store") { nav.navigate("store/new") }
+    }) {
+        ListWithMapLayout(map = {
+            MapPanel("Stores map", data?.items.orEmpty().map { it.pin() }, dispatch, data == null,
+                selected, select, if (user.can("allocations.update")) ({ nav.navigate("dispatch-point") }) else null,
+                { reload++ }, dataError = error.takeIf { data == null })
+        }) {
+            LazyColumn(Modifier.fillMaxSize(), state = listState, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                item {
+                    OutlinedTextField(search, { search = it; page = 1 }, label = { Text("Search stores") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("All", "Small", "Medium", "Large").forEach {
+                            FilterChip(size == it, onClick = { size = it; page = 1 }, label = { Text(it) })
+                        }
+                    }
+                    ErrorNotice(error) { reload++ }
+                    if (data == null && error == null) CircularProgressIndicator()
+                    if (data?.items?.isEmpty() == true) Text("No stores found")
+                }
+                data?.let { result ->
+                    items(result.items, key = { it.id }) { store ->
+                        ListItem(headlineContent = { Text(store.name) },
+                            supportingContent = { Text(store.phoneNumber) },
+                            modifier = Modifier.clickable { selected = store.id; nav.navigate("store/${store.id}") })
+                    }
+                    item { PageFooter(page, result) { page = it } }
+                }
+            }
         }
     }
 }
@@ -56,8 +84,15 @@ import java.util.Locale
     var busy by remember { mutableStateOf(false) }
     var unconfirmed by remember { mutableStateOf(false) }
     LaunchedEffect(id, reload) { try { store = api.store(id); error = null; unconfirmed = false } catch (e: Exception) { error = readable(e, Operation.STORES) } }
+    val dispatch = dispatchLookup(api, reload)
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
     Screen("Store", { nav.popBackStack() }) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ListWithMapLayout(map = {
+            MapPanel("Store map", listOfNotNull(store?.pin()), dispatch, store == null, selected, { selected = it },
+                if (user.can("allocations.update")) ({ nav.navigate("dispatch-point") }) else null,
+                { reload++ }, dataError = error.takeIf { store == null })
+        }) {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) { item {
         ErrorNotice(error) { reload++ }; if (store == null && error == null) CircularProgressIndicator()
         store?.let { s ->
             Text(s.name, style = MaterialTheme.typography.headlineSmall); Text(s.sizeCategory); Text(s.phoneNumber); s.address?.let { Text(it) }
@@ -66,12 +101,12 @@ import java.util.Locale
                 if (!openMapIntent(context, DeliveryRoutes.destinationUrl(s.pin())))
                     error = Diagnostics.message(Diagnostics.deviceFailure("navigation_unavailable", Operation.NAVIGATION))
             }) { Text("Open in Maps") }
-            MapPanel(listOf(s.pin()), nav, "Store location")
             if (user.can("stores.update")) {
                 Button(onClick = { nav.navigate("store/$id/edit") }) { Text("Edit") }
                 OutlinedButton(enabled = !busy && !unconfirmed, onClick = { confirm = true }) { Text(if (s.isActive) "Deactivate" else "Activate") }
             }
         }
+        } }
         }
     }
     if (confirm && store != null) AlertDialog(onDismissRequest = { if (!busy) confirm = false },

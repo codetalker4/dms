@@ -36,7 +36,7 @@ android {
         versionCode = 1
         versionName = "0.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "MAP_ATTRIBUTION", "\"${providers.gradleProperty("mapAttribution").orElse("? OpenStreetMap contributors").get()}\"")
+        buildConfigField("String", "MAP_ATTRIBUTION", "\"${providers.gradleProperty("mapAttribution").orElse("© OpenStreetMap contributors").get()}\"")
         buildConfigField("String", "MAP_CONTACT", "\"${providers.gradleProperty("mapContact").orElse("https://srv2279685.hstgr.cloud/").get()}\"")
         buildConfigField("String", "MAP_TILE_URL", "\"${providers.gradleProperty("mapTileUrl").orElse("https://tile.openstreetmap.org/{z}/{x}/{y}.png").get()}\"")
     }

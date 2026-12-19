@@ -119,8 +119,8 @@ private val darkScheme = darkColorScheme(primary = androidx.compose.ui.graphics.
                 composable("product/{id}/edit") { entry -> ProductForm(api, nav, entry.arguments?.getString("id")) }
                 composable("reports") { ReportsScreen(api, nav) }
                 composable("report/{id}") { entry -> ReportDetail(api, entry.arguments?.getString("id") ?: "", nav) }
-                composable("allocations") { AllocationList(api, false, nav) }
-                composable("my-allocations") { AllocationList(api, true, nav) }
+                composable("allocations") { AllocationList(api, user!!, false, nav) }
+                composable("my-allocations") { AllocationList(api, user!!, true, nav) }
                 composable("allocation/new") { AllocationWizard(api, nav) }
                 composable("allocation/{id}/edit") { entry -> AllocationWizard(api, nav, entry.arguments?.getString("id")) }
                 composable("allocation/{id}") { entry -> AllocationDetail(api, user!!, nav, entry.arguments?.getString("id") ?: "") }
@@ -165,8 +165,8 @@ private val darkScheme = darkColorScheme(primary = androidx.compose.ui.graphics.
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable fun Screen(title: String, back: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    Scaffold(topBar = { TopAppBar(title = { Text(title) }, navigationIcon = { if (back != null) IconButton(onClick = back) { Icon(Icons.Default.ArrowBack, "Back") } }) }) { padding ->
+@Composable fun Screen(title: String, back: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
+    Scaffold(topBar = { TopAppBar(title = { Text(title) }, actions = actions, navigationIcon = { if (back != null) IconButton(onClick = back) { Icon(Icons.Default.ArrowBack, "Back") } }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
     }
 }
