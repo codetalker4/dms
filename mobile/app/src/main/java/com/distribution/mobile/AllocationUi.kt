@@ -41,7 +41,7 @@ data class DispatchLookup(val point: DispatchPoint? = null, val failure: AppFail
     var mapReload by remember { mutableIntStateOf(0) }
     val dispatch = dispatchLookup(api, mapReload)
     LaunchedEffect(own, reload, page) {
-        try { list = if (own) api.myAllocations(page) else api.allocations(page); error = null }
+        try { list = if (own) api.myAllocations(page, includeCompleted = true) else api.allocations(page); error = null }
         catch (failure: Exception) { error = regionError(failure, if (own) Operation.DELIVERIES else Operation.ALLOCATIONS) }
     }
     val title = if (own) "My Deliveries" else "Allocations"
@@ -116,7 +116,16 @@ data class DispatchLookup(val point: DispatchPoint? = null, val failure: AppFail
                 item {
                     RegionNotice(error) { reload++ }
                     if (allocation == null && error == null) CircularProgressIndicator()
-                    allocation?.let { Text("${it.deliveryDate} · ${it.status}", style = MaterialTheme.typography.headlineSmall) }
+                    allocation?.let {
+                        Text("${it.deliveryDate} · ${if (it.status == "Assigned" && it.readyForWarehouseAt != null) "Ready for warehouse" else it.status}",
+                            style = MaterialTheme.typography.headlineSmall)
+                        if (it.status in setOf("Assigned", "Completed") &&
+                            (user.can("allocations.update") || user.can("deliveries.record_own"))) {
+                            Button(onClick = { nav.navigate("allocation/$id/fulfillment") }) {
+                                Text(if (own) "Delivery and returns" else "Delivery and warehouse")
+                            }
+                        }
+                    }
                     allocation?.notes?.let { Text(it) }
                 }
                 items(stops, key = { it.storeId }) { stop ->
@@ -138,7 +147,7 @@ data class DispatchLookup(val point: DispatchPoint? = null, val failure: AppFail
                             Button(enabled = !busy && !unconfirmed, onClick = { nav.navigate("allocation/$id/edit") }) { Text("Edit draft") }
                             Button(enabled = !busy && !unconfirmed, onClick = { action = "assign" }) { Text("Assign") }
                         }
-                        if (a.status != "Cancelled") OutlinedButton(enabled = !busy && !unconfirmed, onClick = { action = "cancel" }) { Text("Cancel allocation") }
+                        if (a.status == "Draft" || a.status == "Assigned" && !a.hasDeliveryActivity) OutlinedButton(enabled = !busy && !unconfirmed, onClick = { action = "cancel" }) { Text("Cancel allocation") }
                     }
                 } }
             }

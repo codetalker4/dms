@@ -138,6 +138,20 @@ private val darkScheme = darkColorScheme(primary = androidx.compose.ui.graphics.
         composable("allocation/new") { AllocationWizard(api, nav) }
         composable("allocation/{id}/edit") { entry -> AllocationWizard(api, nav, entry.arguments?.getString("id")) }
         composable("allocation/{id}") { entry -> AllocationDetail(api, user, nav, entry.arguments?.getString("id") ?: "") }
+        composable("allocation/{id}/fulfillment") { entry ->
+            FulfillmentScreen(api, user, nav, entry.arguments?.getString("id").orEmpty())
+        }
+        composable("allocation/{id}/fulfillment/receipt") { entry ->
+            FulfillmentScreen(api, user, nav, entry.arguments?.getString("id").orEmpty(), FulfillmentPage.Receipt)
+        }
+        composable("allocation/{id}/fulfillment/{stopId}/delivery") { entry ->
+            FulfillmentScreen(api, user, nav, entry.arguments?.getString("id").orEmpty(), FulfillmentPage.Delivery,
+                entry.arguments?.getString("stopId"))
+        }
+        composable("allocation/{id}/fulfillment/{stopId}/returns") { entry ->
+            FulfillmentScreen(api, user, nav, entry.arguments?.getString("id").orEmpty(), FulfillmentPage.Returns,
+                entry.arguments?.getString("stopId"))
+        }
         composable("users") { UsersScreen(api, nav) }
         composable("user/new") { UserForm(api, nav) }
     }

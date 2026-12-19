@@ -53,13 +53,16 @@ public static class AllocationEndpoints
                 .Select(t=>new{sku=products.TryGetValue(t.Key,out var p)?p.Sku:t.Key.ToString(),requested=t.Value,available=p?.QuantityOnHand??0}).ToList();
             if(shortfalls.Count>0)throw new ApiError(409,"Insufficient stock",new(){["shortfalls"]=shortfalls},"insufficient_stock");
             foreach(var t in totals) {var p=products[t.Key];p.QuantityOnHand-=t.Value;p.UpdatedAt=DateTime.UtcNow;p.UpdatedBy=Api.UserId(user);db.ProductStockHistory.Add(new ProductStockHistory{ProductId=p.Id,ChangeType=StockChangeType.Allocation,QuantityDelta=-t.Value,QuantityAfter=p.QuantityOnHand,ReferenceType="DeliveryAllocation",ReferenceId=id,CreatedBy=Api.UserId(user)});}
-            allocation.Status=AllocationStatus.Assigned;allocation.AssignedAt=DateTime.UtcNow;allocation.UpdatedAt=DateTime.UtcNow;allocation.UpdatedBy=Api.UserId(user);
+            allocation.TrackingEnabled=true;allocation.Status=AllocationStatus.Assigned;allocation.AssignedAt=DateTime.UtcNow;allocation.UpdatedAt=DateTime.UtcNow;allocation.UpdatedBy=Api.UserId(user);
             await db.SaveChangesAsync();await tx.CommitAsync();return Results.Ok(allocation);
         }).RequireAuthorization(Permissions.AllocationsUpdate);
         g.MapPost("/{id:guid}/cancel",async(Guid id,ClaimsPrincipal user,DistributionDb db)=>{
             await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            await FulfillmentEndpoints.LockAllocation(db, id);
             var allocation=await db.DeliveryAllocations.Include(a=>a.Stops).ThenInclude(s=>s.Items).SingleOrDefaultAsync(a=>a.Id==id);
-            Api.Check(allocation!=null,"Allocation not found",404);Api.Check(allocation!.Status!=AllocationStatus.Cancelled,"Already cancelled",409);
+            Api.Check(allocation!=null,"Allocation not found",404);Api.Check(allocation!.Status is AllocationStatus.Draft or AllocationStatus.Assigned,"This allocation can no longer be cancelled.",409);
+            Api.Check(!await db.FulfillmentEvents.AnyAsync(e=>e.AllocationId==id&&(e.Kind=="delivery"||e.Kind=="pickup")),
+                "Delivery activity has been recorded. Use warehouse reconciliation to close this allocation.",409,"delivery_started");
             if(allocation.Status==AllocationStatus.Assigned){
                 var totals=allocation.Stops.SelectMany(s=>s.Items).GroupBy(i=>i.ProductId).ToDictionary(g=>g.Key,g=>g.Sum(i=>i.Quantity));
                 var ids=totals.Keys.OrderBy(x=>x).ToArray();await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM products WHERE id = ANY({ids}) ORDER BY id FOR UPDATE");
@@ -70,11 +73,12 @@ public static class AllocationEndpoints
             await db.SaveChangesAsync();await tx.CommitAsync();return Results.Ok(allocation);
         }).RequireAuthorization(Permissions.AllocationsUpdate);
         var own=app.MapGroup("/api/v1/me/allocations").RequireAuthorization(Permissions.AllocationsReadOwn);
-        own.MapGet("/",async(ClaimsPrincipal user,DistributionDb db,int page=1,int pageSize=20)=>{
-            var uid=Api.UserId(user);var q=db.DeliveryAllocations.AsNoTracking().Where(a=>a.DeliveryExecutiveId==uid&&a.Status==AllocationStatus.Assigned);
+        own.MapGet("/",async(ClaimsPrincipal user,DistributionDb db,int page=1,int pageSize=20,bool includeCompleted=false)=>{
+            var uid=Api.UserId(user);var q=db.DeliveryAllocations.AsNoTracking().Where(a=>a.DeliveryExecutiveId==uid&&(a.Status==AllocationStatus.Assigned||includeCompleted&&a.Status==AllocationStatus.Completed));
             var (pg,size)=Api.Paging(page,pageSize);var count=await q.CountAsync();var items=await q.OrderByDescending(a=>a.DeliveryDate).Skip((pg-1)*size).Take(size).Include(a=>a.Stops).ToListAsync();await Enrich(items,db);return Results.Ok(Api.Page(items,pg,size,count));
         });
-        own.MapGet("/{id:guid}",async(Guid id,ClaimsPrincipal user,DistributionDb db)=>{var a=await db.DeliveryAllocations.AsNoTracking().Include(a=>a.Stops).ThenInclude(s=>s.Items).SingleOrDefaultAsync(a=>a.Id==id&&a.DeliveryExecutiveId==Api.UserId(user)&&a.Status==AllocationStatus.Assigned);if(a is null)return Results.NotFound();await Enrich([a],db);return Results.Ok(a);});
+        own.MapGet("/{id:guid}",async(Guid id,ClaimsPrincipal user,DistributionDb db)=>{var a=await db.DeliveryAllocations.AsNoTracking().Include(a=>a.Stops).ThenInclude(s=>s.Items).SingleOrDefaultAsync(a=>a.Id==id&&a.DeliveryExecutiveId==Api.UserId(user)&&(a.Status==AllocationStatus.Assigned||a.Status==AllocationStatus.Completed));if(a is null)return Results.NotFound();await Enrich([a],db);return Results.Ok(a);});
+        FulfillmentEndpoints.Map(g, own);
     }
     private static async Task Enrich(IEnumerable<DeliveryAllocation> allocations,DistributionDb db)
     {
@@ -86,7 +90,10 @@ public static class AllocationEndpoints
         var quantities=await (from stop in db.AllocationStops join item in db.AllocationItems on stop.Id equals item.StopId
             where allocationIds.Contains(stop.AllocationId) group item by stop.AllocationId into lines
             select new {Id=lines.Key,Total=lines.Sum(line=>(long)line.Quantity)}).ToDictionaryAsync(x=>x.Id,x=>x.Total);
-        foreach(var row in rows){row.ExecutiveName=names.GetValueOrDefault(row.DeliveryExecutiveId);row.TotalQuantity=quantities.GetValueOrDefault(row.Id);}
+        var active = await db.FulfillmentEvents.AsNoTracking().Where(e=>allocationIds.Contains(e.AllocationId) && (e.Kind=="delivery" || e.Kind=="pickup"))
+            .Select(e=>e.AllocationId).Distinct().ToListAsync();
+        var activeIds = active.ToHashSet();
+        foreach(var row in rows){row.HasDeliveryActivity=activeIds.Contains(row.Id);row.ExecutiveName=names.GetValueOrDefault(row.DeliveryExecutiveId);row.TotalQuantity=quantities.GetValueOrDefault(row.Id);}
         var stops=rows.SelectMany(a=>a.Stops).ToArray();
         var ids=stops.Select(s=>s.StoreId).Distinct().ToArray();
         var stores=await db.Stores.AsNoTracking().Where(s=>ids.Contains(s.Id)).Select(s=>new{s.Id,s.Name,s.Latitude,s.Longitude,s.PhoneNumber}).ToDictionaryAsync(s=>s.Id);

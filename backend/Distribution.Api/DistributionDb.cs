@@ -11,6 +11,7 @@ public class DistributionDb(DbContextOptions<DistributionDb> options):IdentityDb
     public DbSet<Product> Products=>Set<Product>(); public DbSet<ProductStockHistory> ProductStockHistory=>Set<ProductStockHistory>();
     public DbSet<ProductPriceHistory> ProductPriceHistory=>Set<ProductPriceHistory>(); public DbSet<StoreProductPrice> StoreProductPrices=>Set<StoreProductPrice>();
     public DbSet<DeliveryAllocation> DeliveryAllocations=>Set<DeliveryAllocation>(); public DbSet<AllocationStop> AllocationStops=>Set<AllocationStop>(); public DbSet<AllocationItem> AllocationItems=>Set<AllocationItem>();
+    public DbSet<FulfillmentEvent> FulfillmentEvents=>Set<FulfillmentEvent>();
     public DbSet<DispatchPoint> DispatchPoints=>Set<DispatchPoint>();
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -43,6 +44,9 @@ public class DistributionDb(DbContextOptions<DistributionDb> options):IdentityDb
         b.Entity<AllocationStop>().ToTable("allocation_stops").HasIndex(x=>new{x.AllocationId,x.StoreId}).IsUnique();
         b.Entity<AllocationStop>().HasMany(x=>x.Items).WithOne().HasForeignKey(x=>x.StopId);
         b.Entity<AllocationItem>().ToTable("allocation_items").HasIndex(x=>new{x.StopId,x.ProductId}).IsUnique();
+        b.Entity<FulfillmentEvent>().ToTable("fulfillment_events").HasKey(x=>new{x.AllocationId,x.Revision});
+        b.Entity<FulfillmentEvent>().HasIndex(x=>new{x.AllocationId,x.RequestId}).IsUnique();
+        b.Entity<FulfillmentEvent>().HasOne<DeliveryAllocation>().WithMany().HasForeignKey(x=>x.AllocationId);
         b.Entity<AllocationItem>().Property(x=>x.DefaultPriceSnapshot).HasColumnType("numeric(12,2)");
         b.Entity<AllocationItem>().Property(x=>x.UnitPrice).HasColumnType("numeric(12,2)");
         b.Entity<Store>().Property(x=>x.SizeCategory).HasConversion<string>();

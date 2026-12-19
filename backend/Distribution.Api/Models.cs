@@ -8,9 +8,10 @@ public static class Permissions
     public const string ProductsCreate="products.create", ProductsRead="products.read", ProductsUpdate="products.update";
     public const string ReportsRead="reports.read";
     public const string AllocationsCreate="allocations.create", AllocationsRead="allocations.read", AllocationsUpdate="allocations.update", AllocationsReadOwn="allocations.read_own";
+    public const string DeliveriesRecordOwn="deliveries.record_own";
     public const string UsersCreate="users.create", UsersRead="users.read", UsersUpdate="users.update";
-    public static readonly string[] All=[StoresCreate,StoresRead,StoresUpdate,ProductsCreate,ProductsRead,ProductsUpdate,ReportsRead,AllocationsCreate,AllocationsRead,AllocationsUpdate,AllocationsReadOwn,UsersCreate,UsersRead,UsersUpdate];
-    public static readonly string[] Executive=[StoresCreate,StoresRead,AllocationsReadOwn];
+    public static readonly string[] All=[StoresCreate,StoresRead,StoresUpdate,ProductsCreate,ProductsRead,ProductsUpdate,ReportsRead,AllocationsCreate,AllocationsRead,AllocationsUpdate,AllocationsReadOwn,DeliveriesRecordOwn,UsersCreate,UsersRead,UsersUpdate];
+    public static readonly string[] Executive=[StoresCreate,StoresRead,AllocationsReadOwn,DeliveriesRecordOwn];
 }
 
 public class AppUser:IdentityUser<Guid>
@@ -85,13 +86,18 @@ public class StoreProductPrice
     public Guid ProductId {get;set;} public decimal Price {get;set;}
     public Guid UpdatedBy {get;set;} public DateTime UpdatedAt {get;set;}=DateTime.UtcNow;
 }
-public enum AllocationStatus {Draft,Assigned,Cancelled}
+public enum AllocationStatus {Draft,Assigned,Cancelled,Completed}
 public class DeliveryAllocation:Audited
 {
     [System.ComponentModel.DataAnnotations.Schema.NotMapped] public string? ExecutiveName {get;set;}
     [System.ComponentModel.DataAnnotations.Schema.NotMapped] public long? TotalQuantity {get;set;}
     public Guid DeliveryExecutiveId {get;set;} public DateOnly DeliveryDate {get;set;}
     public AllocationStatus Status {get;set;}=AllocationStatus.Draft; public string? Notes {get;set;}
+    public bool TrackingEnabled {get;set;}
+    public int FulfillmentRevision {get;set;}
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped] public bool HasDeliveryActivity {get;set;}
+    public DateTime? ReadyForWarehouseAt {get;set;}
+    public DateTime? CompletedAt {get;set;}
     public DateTime? AssignedAt {get;set;} public DateTime? CancelledAt {get;set;}
     public List<AllocationStop> Stops {get;set;}=[];
 }

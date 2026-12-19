@@ -218,7 +218,7 @@ fun regionError(error: Exception, operation: Operation, detail: Boolean = false)
         runCatching { java.time.LocalDate.parse(a.deliveryDate).format(
             java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM uuuu")) }.getOrDefault(a.deliveryDate)
     }
-    SummaryCard(selected, open, date, a.status) {
+    SummaryCard(selected, open, date, if (a.status == "Assigned" && a.readyForWarehouseAt != null) "Ready for warehouse" else a.status) {
         if (!own) Text(a.executiveName ?: "Executive name unavailable")
         val count = if (a.stops.size == 1) "1 store" else "${a.stops.size} stores"
         Text(a.totalQuantity?.let { "$count · $it units" } ?: count)

@@ -25,6 +25,7 @@ public sealed class ApiFixture : IAsyncLifetime
     public HttpClient Executive { get; private set; } = null!;
     public HttpClient Anonymous { get; private set; } = null!;
     public Guid ExecutiveId { get; private set; }
+    public HttpClient CreateClient() => _app!.CreateClient();
     public IServiceProvider Services => _app!.Services;
 
     public async Task InitializeAsync()

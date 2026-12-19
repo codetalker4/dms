@@ -1,6 +1,7 @@
 package com.distribution.mobile.core
 
 import kotlinx.serialization.Serializable
+import okhttp3.RequestBody
 import retrofit2.Response
 import retrofit2.http.*
 
@@ -26,7 +27,7 @@ import retrofit2.http.*
 @Serializable data class AllocationStop(val id: String? = null, val storeId: String, val storeName: String? = null, val sequence: Int, val items: List<AllocationItem>, val latitude: Double? = null, val longitude: Double? = null, val phoneNumber: String? = null)
 @Serializable data class DispatchPoint(val id: Int = 1, val name: String = "Dispatch Point", val latitude: Double, val longitude: Double)
 @Serializable data class DispatchPointInput(val latitude: Double, val longitude: Double)
-@Serializable data class Allocation(val id: String, val deliveryExecutiveId: String, val deliveryDate: String, val status: String, val notes: String? = null, val stops: List<AllocationStop> = emptyList(), val executiveName: String? = null, val totalQuantity: Long? = null)
+@Serializable data class Allocation(val id: String, val deliveryExecutiveId: String, val deliveryDate: String, val status: String, val notes: String? = null, val stops: List<AllocationStop> = emptyList(), val executiveName: String? = null, val totalQuantity: Long? = null, val readyForWarehouseAt: String? = null, val hasDeliveryActivity: Boolean = false)
 @Serializable data class AllocationInput(val deliveryExecutiveId: String, val deliveryDate: String, val notes: String?, val stops: List<AllocationStop>)
 @Serializable data class CreateUser(val fullName: String, val userName: String, val phoneNumber: String, val password: String, val role: String)
 @Serializable data class CreatedId(val id: String)
@@ -70,8 +71,25 @@ interface Api {
     @POST("api/v1/allocations/{id}/assign") suspend fun assign(@Path("id") id: String): Response<Unit>
     @POST("api/v1/allocations/{id}/cancel") suspend fun cancel(@Path("id") id: String): Response<Unit>
     @GET("api/v1/allocations/pricing-preview") suspend fun pricePreview(@Query("storeId") storeId: String, @Query("productId") productId: String): PricePreview
-    @GET("api/v1/me/allocations") suspend fun myAllocations(@Query("page") page: Int = 1): Page<Allocation>
+    @GET("api/v1/me/allocations") suspend fun myAllocations(@Query("page") page: Int = 1, @Query("includeCompleted") includeCompleted: Boolean = false): Page<Allocation>
     @GET("api/v1/me/allocations/{id}") suspend fun myAllocation(@Path("id") id: String): Allocation
+    @GET("api/v1/allocations/{id}/fulfillment") suspend fun fulfillment(@Path("id") id: String): Fulfillment
+    @GET("api/v1/me/allocations/{id}/fulfillment") suspend fun myFulfillment(@Path("id") id: String): Fulfillment
+    @GET("api/v1/me/allocations/{id}/return-catalog")
+    suspend fun returnCatalog(@Path("id") id: String, @Query("search") search: String?, @Query("page") page: Int,
+        @Query("pageSize") pageSize: Int = 12): Page<ReturnCatalogItem>
+    @PUT("api/v1/me/allocations/{id}/fulfillment/stops/{stopId}/delivery")
+    suspend fun confirmDelivery(@Path("id") id: String, @Path("stopId") stopId: String, @Body body: RequestBody): Response<Unit>
+    @PUT("api/v1/allocations/{id}/fulfillment/stops/{stopId}/delivery")
+    suspend fun correctDelivery(@Path("id") id: String, @Path("stopId") stopId: String, @Body body: RequestBody): Response<Unit>
+    @POST("api/v1/me/allocations/{id}/fulfillment/stops/{stopId}/returns")
+    suspend fun recordPickup(@Path("id") id: String, @Path("stopId") stopId: String, @Body body: RequestBody): Response<Unit>
+    @POST("api/v1/me/allocations/{id}/fulfillment/ready")
+    suspend fun readyForWarehouse(@Path("id") id: String, @Body body: RequestBody): Response<Unit>
+    @POST("api/v1/allocations/{id}/fulfillment/enable")
+    suspend fun enableFulfillment(@Path("id") id: String, @Body body: RequestBody): Response<Unit>
+    @POST("api/v1/allocations/{id}/fulfillment/receipt")
+    suspend fun receiveFulfillment(@Path("id") id: String, @Body body: RequestBody): Response<Unit>
     @GET("api/v1/users") suspend fun users(@Query("role") role: String? = null, @Query("page") page: Int = 1): Page<User>
     @POST("api/v1/users") suspend fun createUser(@Body body: CreateUser): CreatedId
     @PATCH("api/v1/users/{id}/status") suspend fun userStatus(@Path("id") id: String, @Body body: StatusInput): Response<Unit>
