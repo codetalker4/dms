@@ -110,7 +110,6 @@ private val darkScheme = darkColorScheme(primary = androidx.compose.ui.graphics.
                 }
                 composable("stores") { StoresScreen(api, user!!, nav) }
                 composable("dispatch-point") { DispatchPointEditor(api, nav) }
-                composable("full-map") { FullMap(nav) }
                 composable("store/new") { StoreForm(api, nav, null) }
                 composable("store/{id}") { entry -> StoreDetail(api, user!!, nav, entry.arguments?.getString("id") ?: "") }
                 composable("store/{id}/edit") { entry -> StoreForm(api, nav, entry.arguments?.getString("id")) }

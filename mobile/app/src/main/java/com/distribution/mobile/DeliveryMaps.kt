@@ -11,6 +11,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -62,19 +69,19 @@ fun DispatchPoint.pin() = MapPin("dispatch", name, latitude, longitude)
 fun Store.pin() = MapPin(id, name, latitude, longitude)
 
 @Composable fun MapPanel(pins: List<MapPin>, nav: NavHostController, title: String, modifier: Modifier = Modifier, route: Boolean = false) {
-    Column(modifier) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            TextButton(onClick = { MapSession.pins = pins; MapSession.title = title; MapSession.route = route; nav.navigate("full-map") }) { Text("Expand") }
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier.fillMaxWidth().aspectRatio(1f)) {
+        if (pins.isEmpty()) Text("No locations to show") else EmbeddedMap(pins, Modifier.fillMaxSize(), route = route)
+        Box(Modifier.matchParentSize().clickable(role = Role.Button) { expanded = true }.semantics {
+            contentDescription = "$title. Double tap to expand"
+        })
+        IconButton(onClick = { expanded = true }, modifier = Modifier.align(Alignment.TopEnd)) {
+            Icon(Icons.Default.Fullscreen, "Expand map")
         }
-        if (pins.isEmpty()) Text("No locations to show") else EmbeddedMap(pins, Modifier.fillMaxWidth().aspectRatio(1f), route = route)
     }
-}
-
-object MapSession { var pins: List<MapPin> = emptyList(); var title: String = "Map"; var route: Boolean = false }
-
-@Composable fun FullMap(nav: NavHostController) {
-    Screen(MapSession.title, { nav.popBackStack() }) { EmbeddedMap(MapSession.pins, Modifier.fillMaxSize(), route = MapSession.route) }
+    if (expanded) Dialog(onDismissRequest = { expanded = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Screen(title, { expanded = false }) { EmbeddedMap(pins, Modifier.fillMaxSize(), route = route) }
+    }
 }
 
 @Composable fun EmbeddedMap(pins: List<MapPin>, modifier: Modifier = Modifier, onTap: ((Double, Double) -> Unit)? = null, route: Boolean = false) {
