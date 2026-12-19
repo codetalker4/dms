@@ -1,8 +1,5 @@
 using System.Net;
 using System.Net.Http.Json;
-using Distribution.Api;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Distribution.IntegrationTests;
@@ -32,8 +29,11 @@ public class MapTests(ApiFixture fixture)
         foreach (var (client, path) in new[] { (fixture.Executive, "/api/v1/me/allocations"), (fixture.Manager, "/api/v1/allocations") })
         {
             var page = await ApiFixture.Json(await client.GetAsync(path + "?pageSize=100"));
-            var row = Assert.Single(page["items"]!.AsArray().Where(a => a!["id"]!.GetValue<Guid>() == id));
+            var row = Assert.Single(page["items"]!.AsArray(), a => a!["id"]!.GetValue<Guid>() == id);
+            Assert.Equal(1, row!["totalQuantity"]!.GetValue<long>());
+            Assert.Equal("Test Executive", row["executiveName"]!.GetValue<string>());
             var pin = Assert.Single(row!["stops"]!.AsArray());
+            Assert.False(string.IsNullOrEmpty(pin!["phoneNumber"]!.GetValue<string>()));
             Assert.Equal(12.9716, pin!["latitude"]!.GetValue<double>());
             Assert.Equal(77.5946, pin["longitude"]!.GetValue<double>());
         }

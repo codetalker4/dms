@@ -15,7 +15,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.distribution.mobile.core.Diagnostics
@@ -59,7 +58,7 @@ private class LeafletView(context: Context, events: MapEvents, onError: () -> Un
                 val file = request.url.path?.removePrefix("/map/")
                 val mime = when (file) {
                     "map.html" -> "text/html"
-                    "leaflet.js", "map.js" -> "application/javascript"
+                    "leaflet.js", "leaflet-rotate.js", "map.js" -> "application/javascript"
                     "leaflet.css", "map.css" -> "text/css"
                     else -> return WebResourceResponse("text/plain", "UTF-8", null)
                 }
@@ -104,13 +103,14 @@ private class LeafletView(context: Context, events: MapEvents, onError: () -> Un
     selectedId: String? = null, onSelected: (String?) -> Unit = {}, fitRequest: Int = 0,
     onExpand: (() -> Unit)? = null, previewDescription: String = "Map"
 ) {
-    val data = remember(pins, route, numbered, interactive) {
+    val data = remember(pins, route, numbered, interactive, onTap != null) {
         val points = JSONArray()
         pins.forEach { pin -> points.put(JSONObject().put("id", pin.id).put("label", pin.label)
             .put("lat", pin.latitude).put("lon", pin.longitude)) }
         JSONObject().put("points", points).put("line", route).put("numbered", numbered)
-            .put("interactive", interactive).put("tileUrl", BuildConfig.MAP_TILE_URL)
-            .put("center", JSONArray(listOf(20.5937, 78.9629))).toString()
+            .put("interactive", interactive).put("rotatable", interactive && onTap == null)
+            .put("tileUrl", BuildConfig.MAP_TILE_URL)
+            .put("center", JSONArray(listOf(BuildConfig.MAP_CENTER_LATITUDE, BuildConfig.MAP_CENTER_LONGITUDE))).toString()
     }
     var attempt by remember { mutableIntStateOf(0) }
     key(attempt) {

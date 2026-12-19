@@ -8,7 +8,6 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.IntentSenderRequest
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
@@ -69,9 +68,10 @@ import java.util.Locale
                 }
                 data?.let { result ->
                     items(result.items, key = { it.id }) { store ->
-                        ListItem(headlineContent = { Text(store.name) },
-                            supportingContent = { Text(store.phoneNumber) },
-                            modifier = Modifier.clickable { selected = store.id; nav.navigate("store/${store.id}") })
+                        StoreSummary(store, dispatch.point?.pin(), selected == store.id) {
+                            selected = store.id
+                            nav.navigate("store/${store.id}")
+                        }
                     }
                     item { PageFooter(page, result) { page = it } }
                 }
@@ -94,21 +94,30 @@ import java.util.Locale
                 if (user.can("allocations.update")) ({ nav.navigate("dispatch-point") }) else null,
                 { mapReload++; if (store == null && error != null) reload++ }, dataError = error.takeIf { store == null })
         }) {
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) { item {
-        RegionNotice(error) { reload++ }; if (store == null && error == null) CircularProgressIndicator()
-        store?.let { s ->
-            Text(s.name, style = MaterialTheme.typography.headlineSmall); Text(s.sizeCategory); Text(s.phoneNumber); s.address?.let { Text(it) }
-            Text(String.format(Locale.US, "%.6f, %.6f", s.latitude, s.longitude)); Text("GPS accuracy: ±${s.gpsAccuracyMeters ?: "?"} m")
-            OutlinedButton(onClick = {
-                if (!openMapIntent(context, DeliveryRoutes.destinationUrl(s.pin())))
-                    error = Diagnostics.message(Diagnostics.deviceFailure("navigation_unavailable", Operation.NAVIGATION))
-            }) { Text("Open in Maps") }
-            if (user.can("stores.update")) {
-                Button(onClick = { nav.navigate("store/$id/edit") }) { Text("Edit") }
-                OutlinedButton(enabled = !busy && !unconfirmed, onClick = { confirm = true }) { Text(if (s.isActive) "Deactivate" else "Activate") }
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { RegionNotice(error) { reload++ } }
+                if (store == null && error == null) item { CircularProgressIndicator() }
+                store?.let { s -> item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(s.name, style = MaterialTheme.typography.headlineSmall)
+                        Text(s.sizeCategory)
+                        Text(s.phoneNumber)
+                        s.address?.let { Text(it) }
+                        Text(String.format(Locale.US, "%.6f, %.6f", s.latitude, s.longitude))
+                        Text("GPS accuracy: ±${s.gpsAccuracyMeters ?: "?"} m")
+                        OutlinedButton(onClick = {
+                            if (!openMapIntent(context, DeliveryRoutes.destinationUrl(s.pin())))
+                                error = Diagnostics.message(Diagnostics.deviceFailure("navigation_unavailable", Operation.NAVIGATION))
+                        }) { Text("Open in Maps") }
+                        if (user.can("stores.update")) {
+                            Button(onClick = { nav.navigate("store/$id/edit") }) { Text("Edit") }
+                            OutlinedButton(enabled = !busy && !unconfirmed, onClick = { confirm = true }) {
+                                Text(if (s.isActive) "Deactivate" else "Activate")
+                            }
+                        }
+                    }
+                } }
             }
-        }
-        } }
         }
     }
     if (confirm && store != null) AlertDialog(onDismissRequest = { if (!busy) confirm = false },

@@ -2,6 +2,7 @@ package com.distribution.mobile
 
 import android.content.res.Configuration
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -12,9 +13,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.distribution.mobile.core.*
@@ -26,14 +31,20 @@ import com.distribution.mobile.core.*
 @OptIn(ExperimentalLayoutApi::class)
 @Composable fun ListWithMapLayout(map: @Composable () -> Unit, list: @Composable () -> Unit) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val body = Modifier.fillMaxSize().imePadding().padding(bottom = 12.dp)
-    if (WindowInsets.isImeVisible) Box(body) { list() }
-    else if (landscape) Row(body, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.fillMaxHeight().weight(.45f)) { list() }
-        Box(Modifier.fillMaxHeight().weight(.55f)) { map() }
-    } else Column(body, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.fillMaxWidth().weight(.55f)) { list() }
-        Box(Modifier.fillMaxWidth().weight(.45f)) { map() }
+    val ime = WindowInsets.isImeVisible
+    // Keep the list in the same composition slot as the keyboard opens, preserving field focus.
+    BoxWithConstraints(Modifier.fillMaxSize().imePadding().padding(bottom = 12.dp)) {
+        val listModifier = when {
+            ime -> Modifier.fillMaxSize()
+            landscape -> Modifier.fillMaxHeight().width((maxWidth - 12.dp) * .45f)
+            else -> Modifier.fillMaxWidth().height((maxHeight - 8.dp) * .55f)
+        }
+        Box(listModifier) { list() }
+        if (!ime) {
+            val mapModifier = if (landscape) Modifier.fillMaxHeight().width((maxWidth - 12.dp) * .55f)
+                else Modifier.fillMaxWidth().height((maxHeight - 8.dp) * .45f)
+            Box(mapModifier.align(Alignment.BottomEnd)) { map() }
+        }
     }
 }
 
@@ -49,7 +60,16 @@ import com.distribution.mobile.core.*
     val locationError = dispatch.failure?.message ?: dataError
     val preview = @Composable { full: Boolean ->
         var fit by remember { mutableIntStateOf(0) }
-        Box(Modifier.fillMaxSize()) {
+        val dialogBottom = if (full) {
+            // The full-screen dialog can extend below the host activity's navigation inset.
+            WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding().coerceAtLeast(48.dp)
+        } else 0.dp
+        Box(Modifier.fillMaxSize().padding(bottom = dialogBottom)) {
+            if (!full && (locationError != null || loading || dispatch.loading)) {
+                Box(Modifier.matchParentSize().clickable(role = Role.Button) { expanded = true }.semantics {
+                    contentDescription = "$title. Double tap to expand"
+                })
+            }
             when {
                 locationError != null -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Default.LocationOff, null)
@@ -99,12 +119,12 @@ import com.distribution.mobile.core.*
             }
         }
     }
-    Surface(Modifier.fillMaxSize(), shape = shape, color = MaterialTheme.colorScheme.surfaceVariant,
+    Surface(Modifier.fillMaxSize().testTag("map-preview"), shape = shape, color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-        Box(Modifier.clip(shape)) { preview(false) }
+        Box(Modifier.clip(shape)) { if (!expanded) preview(false) }
     }
-    if (expanded) Dialog(onDismissRequest = { expanded = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Screen(title, { expanded = false }) { preview(true) }
+    if (expanded) Dialog(onDismissRequest = { expanded = false }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Screen(title, { expanded = false }, backLabel = "Close map") { preview(true) }
     }
 }
 
@@ -161,5 +181,49 @@ fun regionError(error: Exception, operation: Operation, detail: Boolean = false)
         Icon(Icons.Default.Place, null)
         Text(title, style = MaterialTheme.typography.titleMedium)
         subtitle?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+    }
+}
+
+@Composable fun SummaryCard(selected: Boolean, open: () -> Unit, title: String, chip: String, content: @Composable ColumnScope.() -> Unit) {
+    OutlinedCard(onClick = open, modifier = Modifier.fillMaxWidth(), border = rowBorder(selected),
+        shape = RoundedCornerShape(12.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.small) {
+                    Text(chip, Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
+                }
+                Icon(Icons.Default.ChevronRight, "View details")
+            }
+            content()
+        }
+    }
+}
+
+@Composable fun StoreSummary(store: Store, origin: MapPin?, selected: Boolean, open: () -> Unit) {
+    SummaryCard(selected, open, store.name, store.sizeCategory) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Default.Phone, "Phone", Modifier.size(16.dp))
+            Text(store.phoneNumber)
+        }
+        store.address?.takeIf { it.isNotBlank() }?.let {
+            Text(it, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+        if (origin != null) Text(distanceLabel(origin, store.pin()), style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+@Composable fun AllocationSummary(a: Allocation, origin: MapPin?, own: Boolean, selected: Boolean, open: () -> Unit) {
+    val date = remember(a.deliveryDate) {
+        runCatching { java.time.LocalDate.parse(a.deliveryDate).format(
+            java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM uuuu")) }.getOrDefault(a.deliveryDate)
+    }
+    SummaryCard(selected, open, date, a.status) {
+        if (!own) Text(a.executiveName ?: "Executive name unavailable")
+        val count = if (a.stops.size == 1) "1 store" else "${a.stops.size} stores"
+        Text(a.totalQuantity?.let { "$count · $it units" } ?: count)
+        if (own && origin != null) DeliveryRoutes.ordered(origin, a.stops.mapNotNull { it.pin() }).firstOrNull()?.let {
+            Text("First stop · ${it.label} · ${distanceLabel(origin, it)}", style = MaterialTheme.typography.labelMedium)
+        }
     }
 }

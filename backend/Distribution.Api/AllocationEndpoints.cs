@@ -78,10 +78,19 @@ public static class AllocationEndpoints
     }
     private static async Task Enrich(IEnumerable<DeliveryAllocation> allocations,DistributionDb db)
     {
-        var stops=allocations.SelectMany(a=>a.Stops).ToArray();
+        var rows=allocations.ToArray();
+        if(rows.Length==0)return;
+        var executiveIds=rows.Select(a=>a.DeliveryExecutiveId).Distinct().ToArray();
+        var names=await db.Users.AsNoTracking().Where(u=>executiveIds.Contains(u.Id)).Select(u=>new{u.Id,u.FullName}).ToDictionaryAsync(u=>u.Id,u=>u.FullName);
+        var allocationIds=rows.Select(a=>a.Id).ToArray();
+        var quantities=await (from stop in db.AllocationStops join item in db.AllocationItems on stop.Id equals item.StopId
+            where allocationIds.Contains(stop.AllocationId) group item by stop.AllocationId into lines
+            select new {Id=lines.Key,Total=lines.Sum(line=>(long)line.Quantity)}).ToDictionaryAsync(x=>x.Id,x=>x.Total);
+        foreach(var row in rows){row.ExecutiveName=names.GetValueOrDefault(row.DeliveryExecutiveId);row.TotalQuantity=quantities.GetValueOrDefault(row.Id);}
+        var stops=rows.SelectMany(a=>a.Stops).ToArray();
         var ids=stops.Select(s=>s.StoreId).Distinct().ToArray();
-        var stores=await db.Stores.AsNoTracking().Where(s=>ids.Contains(s.Id)).Select(s=>new{s.Id,s.Name,s.Latitude,s.Longitude}).ToDictionaryAsync(s=>s.Id);
-        foreach(var stop in stops)if(stores.TryGetValue(stop.StoreId,out var store)){stop.StoreName=store.Name;stop.Latitude=store.Latitude;stop.Longitude=store.Longitude;}
+        var stores=await db.Stores.AsNoTracking().Where(s=>ids.Contains(s.Id)).Select(s=>new{s.Id,s.Name,s.Latitude,s.Longitude,s.PhoneNumber}).ToDictionaryAsync(s=>s.Id);
+        foreach(var stop in stops)if(stores.TryGetValue(stop.StoreId,out var store)){stop.StoreName=store.Name;stop.PhoneNumber=store.PhoneNumber;stop.Latitude=store.Latitude;stop.Longitude=store.Longitude;}
     }
     private static async Task<DeliveryAllocation> Build(AllocationInput x,Guid actor,DistributionDb db)
     {

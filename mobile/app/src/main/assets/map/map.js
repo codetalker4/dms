@@ -1,6 +1,7 @@
-let map, tiles, markers, routeLine, data, selected;
+let map, tiles, markers, data, selected;
 const stores = new Map();
 function fitAll() {
+  if (data.rotatable) map.setBearing(0);
   const bounds = data.points.map(p => [p.lat, p.lon]);
   if (bounds.length === 1) map.setView(bounds[0], 15);
   else if (bounds.length > 1) {
@@ -26,8 +27,9 @@ function render(next) {
   if (!map) {
     const active = data.interactive;
     map = L.map("map", {zoomControl: false, attributionControl: false, dragging: active,
-      touchZoom: active, doubleClickZoom: active, scrollWheelZoom: active, boxZoom: active, keyboard: active});
-    tiles = L.tileLayer(data.tileUrl, {maxZoom: 19});
+      touchZoom: active, doubleClickZoom: active, scrollWheelZoom: active, boxZoom: active, keyboard: active,
+      rotate: data.rotatable, touchRotate: data.rotatable, rotateControl: false}).setView(data.center, 4);
+    tiles = L.tileLayer(data.tileUrl, {maxZoom: 19, referrerPolicy: "no-referrer"});
     let loaded = 0, failed = 0;
     tiles.on("loading", () => { loaded = 0; failed = 0; });
     tiles.on("tileload", () => { loaded++; MapEvents.tileState(true); });
@@ -35,7 +37,10 @@ function render(next) {
     tiles.on("load", () => { if (!loaded && failed) MapEvents.tileState(false); });
     map.on("click", e => MapEvents.background(e.latlng.lat, e.latlng.lng));
     markers = L.layerGroup().addTo(map);
-    new ResizeObserver(() => { map.invalidateSize(); }).observe(document.getElementById("map"));
+    new ResizeObserver(() => {
+      map.invalidateSize();
+      if (!map.hasLayer(tiles)) showTiles();
+    }).observe(document.getElementById("map"));
   }
   markers.clearLayers();
   stores.clear();
@@ -49,6 +54,12 @@ function render(next) {
   });
   if (data.line && data.points.length > 1)
     L.polyline(data.points.map(p => [p.lat, p.lon]), {color: "#265d3e", dashArray: "6,6", weight: 3}).addTo(markers);
+  if (map.hasLayer(tiles)) fitAll();
+  else showTiles();
+}
+function showTiles() {
+  const size = map.getSize();
+  if (size.x <= 0 || size.y <= 0) return;
   fitAll();
-  if (!map.hasLayer(tiles)) tiles.addTo(map);
+  tiles.addTo(map);
 }

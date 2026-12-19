@@ -88,6 +88,8 @@ public class StoreProductPrice
 public enum AllocationStatus {Draft,Assigned,Cancelled}
 public class DeliveryAllocation:Audited
 {
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped] public string? ExecutiveName {get;set;}
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped] public long? TotalQuantity {get;set;}
     public Guid DeliveryExecutiveId {get;set;} public DateOnly DeliveryDate {get;set;}
     public AllocationStatus Status {get;set;}=AllocationStatus.Draft; public string? Notes {get;set;}
     public DateTime? AssignedAt {get;set;} public DateTime? CancelledAt {get;set;}
@@ -98,6 +100,7 @@ public class AllocationStop
     public Guid Id {get;set;}=Guid.CreateVersion7(); public Guid AllocationId {get;set;}
     public Guid StoreId {get;set;} public int Sequence {get;set;}
     public List<AllocationItem> Items {get;set;}=[];
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped] public string? PhoneNumber {get;set;}
     [System.ComponentModel.DataAnnotations.Schema.NotMapped] public string? StoreName {get;set;}
     [System.ComponentModel.DataAnnotations.Schema.NotMapped] public double? Latitude {get;set;}
     [System.ComponentModel.DataAnnotations.Schema.NotMapped] public double? Longitude {get;set;}

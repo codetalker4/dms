@@ -36,6 +36,8 @@ android {
         versionCode = 1
         versionName = "0.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("double", "MAP_CENTER_LATITUDE", providers.gradleProperty("mapCenterLatitude").orElse("20.5937").get().toDouble().also { require(it in -85.0..85.0) }.toString())
+        buildConfigField("double", "MAP_CENTER_LONGITUDE", providers.gradleProperty("mapCenterLongitude").orElse("78.9629").get().toDouble().also { require(it in -180.0..180.0) }.toString())
         buildConfigField("String", "MAP_ATTRIBUTION", "\"${providers.gradleProperty("mapAttribution").orElse("© OpenStreetMap contributors").get()}\"")
         buildConfigField("String", "MAP_CONTACT", "\"${providers.gradleProperty("mapContact").orElse("https://srv2279685.hstgr.cloud/").get()}\"")
         buildConfigField("String", "MAP_TILE_URL", "\"${providers.gradleProperty("mapTileUrl").orElse("https://tile.openstreetmap.org/{z}/{x}/{y}.png").get()}\"")
@@ -91,7 +93,9 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("com.google.android.gms:play-services-location:21.3.0")
     testImplementation("junit:junit:4.13.2")
-    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")

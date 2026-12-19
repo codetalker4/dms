@@ -1,4 +1,5 @@
-html, body, #map { height: 100%; margin: 0; background: #e8eaed; }
+html, body { margin: 0; background: #e8eaed; }
+#map { position: fixed; inset: 0; }
 .pin { display: grid; place-items: center; border-radius: 50%; background: #265d3e;
   color: white; font: bold 14px sans-serif; border: 2px solid white; box-shadow: 0 1px 4px #333; }
 .pin.dispatch { background: #654521; font-size: 18px; }

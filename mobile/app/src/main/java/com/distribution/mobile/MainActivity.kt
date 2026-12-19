@@ -13,7 +13,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -82,54 +84,65 @@ private val darkScheme = darkColorScheme(primary = androidx.compose.ui.graphics.
         )
         else {
             val nav = rememberNavController()
-            NavHost(nav, startDestination = "home") {
-                composable("home") {
-                    HomeScreen(user!!, nav, signingOut, signOutError) {
-                        if (!signingOut) scope.launch {
-                            signingOut = true
-                            signOutError = null
-                            try {
-                                var remoteFailure: String? = null
-                                try {
-                                    tokens.refresh()?.let { api.logout(RefreshRequest(it)).requireSuccess() }
-                                } catch (error: Exception) {
-                                    remoteFailure = readable(error, Operation.SIGN_OUT)
-                                }
-                                tokens.clear()
-                                user = null
-                                sessionMessage = remoteFailure?.let {
-                                    "Signed out on this phone. The server couldn’t confirm sign-out.\n$it"
-                                }
-                            } catch (error: Exception) {
-                                signOutError = readable(error, Operation.SIGN_OUT)
-                            } finally {
-                                signingOut = false
-                            }
+            SignedInNavigation(api, user!!, nav, signingOut, signOutError) {
+                if (!signingOut) scope.launch {
+                    signingOut = true
+                    signOutError = null
+                    try {
+                        var remoteFailure: String? = null
+                        try {
+                            tokens.refresh()?.let { api.logout(RefreshRequest(it)).requireSuccess() }
+                        } catch (error: Exception) {
+                            remoteFailure = readable(error, Operation.SIGN_OUT)
                         }
+                        tokens.clear()
+                        user = null
+                        sessionMessage = remoteFailure?.let {
+                            "Signed out on this phone. The server couldn’t confirm sign-out.\n$it"
+                        }
+                    } catch (error: Exception) {
+                        signOutError = readable(error, Operation.SIGN_OUT)
+                    } finally {
+                        signingOut = false
                     }
                 }
-                composable("stores") { StoresScreen(api, user!!, nav) }
-                composable("dispatch-point") { DispatchPointEditor(api, nav) }
-                composable("store/new") { StoreForm(api, nav, null) }
-                composable("store/{id}") { entry -> StoreDetail(api, user!!, nav, entry.arguments?.getString("id") ?: "") }
-                composable("store/{id}/edit") { entry -> StoreForm(api, nav, entry.arguments?.getString("id")) }
-                composable("products") { ProductsScreen(api, user!!, nav) }
-                composable("product/new") { ProductForm(api, nav, null) }
-                composable("product/{id}") { entry -> ProductDetail(api, user!!, nav, entry.arguments?.getString("id") ?: "") }
-                composable("product/{id}/edit") { entry -> ProductForm(api, nav, entry.arguments?.getString("id")) }
-                composable("reports") { ReportsScreen(api, nav) }
-                composable("report/{id}") { entry -> ReportDetail(api, entry.arguments?.getString("id") ?: "", nav) }
-                composable("allocations") { AllocationList(api, user!!, false, nav) }
-                composable("my-allocations") { AllocationList(api, user!!, true, nav) }
-                composable("allocation/new") { AllocationWizard(api, nav) }
-                composable("allocation/{id}/edit") { entry -> AllocationWizard(api, nav, entry.arguments?.getString("id")) }
-                composable("allocation/{id}") { entry -> AllocationDetail(api, user!!, nav, entry.arguments?.getString("id") ?: "") }
-                composable("users") { UsersScreen(api, nav) }
-                composable("user/new") { UserForm(api, nav) }
             }
         }
     }
 }
+
+@Composable fun SignedInNavigation(api: Api, user: User, nav: NavHostController, signingOut: Boolean,
+    signOutError: String?, logout: () -> Unit) {
+    NavHost(nav, startDestination = "home") {
+        composable("home") { HomeScreen(api, user, nav, signingOut, signOutError, logout) }
+        composable("profile") {
+            Screen("Profile", { nav.popBackStack() }) {
+                Text(user.fullName, style = MaterialTheme.typography.headlineSmall)
+                OutlinedButton(onClick = { nav.navigate("support") }) { Text("Support") }
+            }
+        }
+        composable("support") { Screen("Support", { nav.popBackStack() }) { DiagnosticsActions() } }
+        composable("stores") { StoresScreen(api, user, nav) }
+        composable("dispatch-point") { DispatchPointEditor(api, nav) }
+        composable("store/new") { StoreForm(api, nav, null) }
+        composable("store/{id}") { entry -> StoreDetail(api, user, nav, entry.arguments?.getString("id") ?: "") }
+        composable("store/{id}/edit") { entry -> StoreForm(api, nav, entry.arguments?.getString("id")) }
+        composable("products") { ProductsScreen(api, user, nav) }
+        composable("product/new") { ProductForm(api, nav, null) }
+        composable("product/{id}") { entry -> ProductDetail(api, user, nav, entry.arguments?.getString("id") ?: "") }
+        composable("product/{id}/edit") { entry -> ProductForm(api, nav, entry.arguments?.getString("id")) }
+        composable("reports") { ReportsScreen(api, nav) }
+        composable("report/{id}") { entry -> ReportDetail(api, entry.arguments?.getString("id") ?: "", nav) }
+        composable("allocations") { AllocationList(api, user, false, nav) }
+        composable("my-allocations") { AllocationList(api, user, true, nav) }
+        composable("allocation/new") { AllocationWizard(api, nav) }
+        composable("allocation/{id}/edit") { entry -> AllocationWizard(api, nav, entry.arguments?.getString("id")) }
+        composable("allocation/{id}") { entry -> AllocationDetail(api, user, nav, entry.arguments?.getString("id") ?: "") }
+        composable("users") { UsersScreen(api, nav) }
+        composable("user/new") { UserForm(api, nav) }
+    }
+}
+
 
 @Composable private fun LoginScreen(message: String?, retrySession: (() -> Unit)?, onLogin: (User) -> Unit, vm: LoginViewModel = hiltViewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -151,23 +164,61 @@ private val darkScheme = darkColorScheme(primary = androidx.compose.ui.graphics.
     }
 }
 
-@Composable private fun HomeScreen(user: User, nav: NavHostController, signingOut: Boolean, signOutError: String?, logout: () -> Unit) {
-    val destinations = listOf("stores.read" to ("Stores" to "stores"), "products.read" to ("Products" to "products"), "reports.read" to ("Reports" to "reports"), "allocations.read" to ("Allocations" to "allocations"), "allocations.read_own" to ("My Deliveries" to "my-allocations"), "users.read" to ("Users" to "users"))
-    Screen("Home") {
-        Text("Hello, ${user.fullName}", style = MaterialTheme.typography.headlineSmall)
-        Text(user.roles.joinToString())
-        destinations.filter { user.can(it.first) }.forEach { (_, item) -> Button(onClick = { nav.navigate(item.second) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(item.first) } }
-        if (user.can("allocations.update")) OutlinedButton(onClick = { nav.navigate("dispatch-point") }) { Text("Set Dispatch Point") }
-        ErrorNotice(signOutError)
-        OutlinedButton(onClick = logout, enabled = !signingOut, modifier = Modifier.fillMaxWidth()) { Text(if (signingOut) "Signing out…" else "Log out") }
-        DiagnosticsActions()
+private data class HomeTile(val permission: String, val label: String, val route: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector)
+
+@Composable private fun HomeScreen(api: Api, user: User, nav: NavHostController, signingOut: Boolean,
+    signOutError: String?, logout: () -> Unit) {
+    val tiles = listOf(
+        HomeTile("stores.read", "Stores", "stores", Icons.Default.Store),
+        HomeTile("products.read", "Products", "products", Icons.Default.Inventory2),
+        HomeTile("reports.read", "Reports", "reports", Icons.Default.Assessment),
+        HomeTile("allocations.read", "Allocations", "allocations", Icons.Default.Assignment),
+        HomeTile("allocations.read_own", "My Deliveries", "my-allocations", Icons.Default.LocalShipping),
+        HomeTile("allocations.update", "Dispatch Point", "dispatch-point", Icons.Default.Warehouse),
+        HomeTile("users.read", "Users", "users", Icons.Default.Group)
+    ).filter { user.can(it.permission) && !(it.route == "my-allocations" && user.can("allocations.read")) }
+    val point = if (user.can("allocations.update")) dispatchLookup(api, 0) else null
+    Screen("Home", actions = {
+        IconButton(onClick = { nav.navigate("profile") }) { Icon(Icons.Default.AccountCircle, "Profile") }
+    }) {
+        LazyVerticalGrid(GridCells.Fixed(2), verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
+            item(span = { GridItemSpan(maxLineSpan) }) { Column {
+                Text("Hello, ${user.fullName}", style = MaterialTheme.typography.headlineSmall)
+                user.roles.filterNot { it.equals(user.fullName, ignoreCase = true) }.takeIf { it.isNotEmpty() }?.let {
+                    Text(it.joinToString(), style = MaterialTheme.typography.labelMedium)
+                }
+            } }
+            items(tiles, key = { it.route }) { tile ->
+                OutlinedCard(onClick = { nav.navigate(tile.route) { launchSingleTop = true } },
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp), border = rowBorder(false)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(tile.icon, null)
+                        Text(tile.label, style = MaterialTheme.typography.titleMedium)
+                        if (tile.route == "dispatch-point" && point != null) Text(when {
+                            point.loading -> "Checking…"
+                            point.failure != null -> "Status unavailable"
+                            point.point != null -> "Set"
+                            else -> "Not set"
+                        }, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+            item(span = { GridItemSpan(maxLineSpan) }) { Column {
+                ErrorNotice(signOutError)
+                OutlinedButton(onClick = logout, enabled = !signingOut) {
+                    Text(if (signingOut) "Signing out…" else "Log out")
+                }
+            } }
+        }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable fun Screen(title: String, back: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
-    Scaffold(topBar = { TopAppBar(title = { Text(title) }, actions = actions, navigationIcon = { if (back != null) IconButton(onClick = back) { Icon(Icons.Default.ArrowBack, "Back") } }) }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+@Composable fun Screen(title: String, back: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}, backLabel: String = "Back", content: @Composable ColumnScope.() -> Unit) {
+    Scaffold(topBar = { TopAppBar(title = { Text(title) }, actions = actions, navigationIcon = { if (back != null) IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, backLabel) } }) }) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
     }
 }
 

@@ -5,29 +5,16 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.net.Uri
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.foundation.clickable
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.semantics.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.navigation.NavHostController
 import com.distribution.mobile.core.*
 import kotlinx.coroutines.launch
-import org.json.JSONArray
-import org.json.JSONObject
-import retrofit2.HttpException
 import java.util.Locale
 import kotlin.math.*
 
@@ -64,7 +51,7 @@ object DeliveryRoutes {
     private fun coordinates(pin: MapPin) = String.format(Locale.US, "%.6f,%.6f", pin.latitude, pin.longitude)
 }
 
-fun AllocationStop.pin(): MapPin? = if (latitude != null && longitude != null) MapPin(storeId, storeName ?: storeId, latitude, longitude) else null
+fun AllocationStop.pin(): MapPin? = if (latitude != null && longitude != null) MapPin(storeId, storeName ?: storeId, latitude, longitude, phoneNumber) else null
 fun DispatchPoint.pin() = MapPin("dispatch", name, latitude, longitude)
 fun Store.pin() = MapPin(id, name, latitude, longitude, phoneNumber)
 

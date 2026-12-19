@@ -1,8 +1,6 @@
 package com.distribution.mobile
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -25,7 +23,11 @@ data class DispatchLookup(val point: DispatchPoint? = null, val failure: AppFail
         catch (error: Exception) {
             val failure = Diagnostics.failure(error, Operation.DISPATCH_POINT)
             if (failure.code == "dispatch_point_missing") DispatchLookup()
-            else DispatchLookup(failure = failure.copy(message = regionMessage(failure)))
+            else {
+                if (failure.status in listOf(404, 410)) android.util.Log.w("DistributionMap",
+                    "Dispatch Point endpoint unavailable, HTTP ${failure.status}")
+                DispatchLookup(failure = failure.copy(message = regionMessage(failure)))
+            }
         }
     }
     return state
@@ -71,8 +73,9 @@ data class DispatchLookup(val point: DispatchPoint? = null, val failure: AppFail
                 }
                 list?.let { result ->
                     items(result.items, key = { it.id }) { a ->
-                        ListItem(headlineContent = { Text(a.deliveryDate) }, supportingContent = { Text(a.status) },
-                            modifier = Modifier.clickable { nav.navigate("allocation/${a.id}") })
+                        AllocationSummary(a, origin, own, a.stops.any { it.storeId == selected }) {
+                            nav.navigate("allocation/${a.id}")
+                        }
                     }
                     item { PageFooter(page, result) { page = it } }
                 }
