@@ -51,6 +51,7 @@ public class Store:Audited
     [System.ComponentModel.DataAnnotations.Schema.NotMapped] public string? ClusterName => Cluster?.Name;
     public string Name {get;set;}=""; public StoreSize SizeCategory {get;set;}
     public string? Address {get;set;} public string PhoneNumber {get;set;}="";
+    public string? RepresentativeName {get;set;}
     public double Latitude {get;set;} public double Longitude {get;set;}
     public float GpsAccuracyMeters {get;set;} public DateTime GpsCapturedAt {get;set;}=DateTime.UtcNow;
     public bool IsActive {get;set;}=true;

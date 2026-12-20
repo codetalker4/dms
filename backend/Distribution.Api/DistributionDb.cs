@@ -35,6 +35,7 @@ public class DistributionDb(DbContextOptions<DistributionDb> options):IdentityDb
         b.Entity<Store>().HasIndex(x=>new{x.ClusterId,x.IsActive});
         b.Entity<AllocationStop>().HasOne<StoreCluster>().WithMany().HasForeignKey(x=>x.SourceClusterId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<DispatchPoint>().ToTable("dispatch_points");
+        b.Entity<Store>().Property(x=>x.RepresentativeName).HasMaxLength(150);
         b.Entity<Store>().HasIndex(x=>x.Name); b.Entity<Store>().HasIndex(x=>new{x.Latitude,x.Longitude});
         b.Entity<Product>().ToTable("products").HasIndex(x=>x.Sku).IsUnique();
         b.Entity<Product>().Property(x=>x.Sku).Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Throw);

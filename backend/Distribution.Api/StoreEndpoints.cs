@@ -6,7 +6,7 @@ namespace Distribution.Api;
 
 public static class StoreEndpoints
 {
-    public record StoreInput(string Name,StoreSize SizeCategory,string? Address,string PhoneNumber,double Latitude,double Longitude,float GpsAccuracyMeters, ClusterSelection? Cluster=null);
+    public record StoreInput(string Name,StoreSize SizeCategory,string? Address,string PhoneNumber,double Latitude,double Longitude,float GpsAccuracyMeters, ClusterSelection? Cluster=null,string? RepresentativeName=null);
     public record ClusterSelection(Guid? ClusterId, Guid? ExpectedClusterId=null);
     public record StatusInput(bool IsActive);
     public static void Map(WebApplication app)
@@ -21,7 +21,7 @@ public static class StoreEndpoints
             if(duplicates.Count>0&&!confirmDuplicate)throw new ApiError(409,"Potential duplicate stores",new(){["duplicates"]=duplicates},"duplicate_store");
             await using var tx=await db.Database.BeginTransactionAsync();
             var cluster=await StoreClusterEndpoints.ActiveDestination(db,x.Cluster?.ClusterId);
-            var item=new Store{CreatedBy=Api.UserId(user),Name=x.Name.Trim(),SizeCategory=x.SizeCategory,Address=x.Address?.Trim(),PhoneNumber=phone,Latitude=x.Latitude,Longitude=x.Longitude,GpsAccuracyMeters=x.GpsAccuracyMeters,Cluster=cluster};
+            var item=new Store{CreatedBy=Api.UserId(user),Name=x.Name.Trim(),SizeCategory=x.SizeCategory,Address=x.Address?.Trim(),PhoneNumber=phone,Latitude=x.Latitude,Longitude=x.Longitude,GpsAccuracyMeters=x.GpsAccuracyMeters,Cluster=cluster,RepresentativeName=Representative(x.RepresentativeName)};
             db.Stores.Add(item);await db.SaveChangesAsync();await tx.CommitAsync();return Results.Created($"/api/v1/stores/{item.Id}",item);
         }).RequireAuthorization(Permissions.StoresCreate);
         g.MapGet("/",async(string? search,StoreSize? sizeCategory,bool? isActive,DistributionDb db,int page=1,int pageSize=20,Guid? clusterId=null,bool unclustered=false)=>{
@@ -47,6 +47,7 @@ public static class StoreEndpoints
                 s.Cluster=cluster;
             }
             s!.Name=x.Name.Trim();s.SizeCategory=x.SizeCategory;s.Address=x.Address?.Trim();s.PhoneNumber=NormalizePhone(x.PhoneNumber);s.Latitude=x.Latitude;s.Longitude=x.Longitude;s.GpsAccuracyMeters=x.GpsAccuracyMeters;s.GpsCapturedAt=DateTime.UtcNow;s.UpdatedAt=DateTime.UtcNow;s.UpdatedBy=Api.UserId(user);
+            if(x.RepresentativeName!=null) s.RepresentativeName=Representative(x.RepresentativeName);
             await db.SaveChangesAsync();await tx.CommitAsync();return Results.Ok(s);
         }).RequireAuthorization(Permissions.StoresUpdate);
         g.MapPatch("/{id:guid}/status",async(Guid id,StatusInput x,ClaimsPrincipal user,DistributionDb db)=>{
@@ -65,9 +66,13 @@ public static class StoreEndpoints
         Api.Validate(("name",x.Name?.Trim().Length is >=2 and <=150,"Enter a name between 2 and 150 characters."),
             ("sizeCategory",Enum.IsDefined(x.SizeCategory),"Select a store size."),
             ("address",x.Address is null || x.Address.Length<=500,"Use 500 characters or fewer."),
+            ("representativeName",x.RepresentativeName is null || x.RepresentativeName.Trim().Length<=150,"Use 150 characters or fewer."),
             ("location",double.IsFinite(x.Latitude)&&double.IsFinite(x.Longitude)&&x.Latitude is >=-90 and <=90&&x.Longitude is >=-180 and <=180&&(x.Latitude!=0||x.Longitude!=0)&&float.IsFinite(x.GpsAccuracyMeters)&&x.GpsAccuracyMeters>=0,"Capture the store’s GPS location again."));
         NormalizePhone(x.PhoneNumber);
     }
+    private static string? Representative(string? value) =>
+        value?.Trim() is {Length:>0} name ? name : null;
+
     internal static double Distance(double lat1,double lon1,double lat2,double lon2)
     {
         const double r=6371000;var a=Math.Pow(Math.Sin((lat2-lat1)*Math.PI/360),2)+Math.Cos(lat1*Math.PI/180)*Math.Cos(lat2*Math.PI/180)*Math.Pow(Math.Sin((lon2-lon1)*Math.PI/360),2);

@@ -34,6 +34,8 @@ Store creation may return 409 with `duplicates` in `ProblemDetails.extensions`; 
 
 The Android client uses the new delivery permission `deliveries.record_own`. Drivers with an existing session can sign in again to refresh permissions after the deployment. The API and migration must be deployed before distributing the Android build. After a warehouse receipt has posted, use a forward fix for production recovery. Earlier API binaries do not understand the completed allocation status or the reconciliation ledger.
 
+Store responses include the optional store contact name `representativeName`. Store writes accept that field. On updates, omit it to retain the existing representative or send an empty string to clear it.
+
 ## Store clusters
 
 - `GET /store-clusters/options` returns paged active cluster names and IDs to store readers. Stores can be filtered with `clusterId` or `unclustered=true`.

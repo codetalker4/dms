@@ -120,6 +120,7 @@ import java.util.Locale
                         Text(s.name, style = MaterialTheme.typography.headlineSmall)
                         Text(s.sizeCategory)
                         Text(s.clusterName ?: "Unclustered")
+                        s.representativeName?.let { Text("Representative · $it") }
                         Text(s.phoneNumber)
                         s.address?.let { Text(it) }
                         Text(String.format(Locale.US, "%.6f, %.6f", s.latitude, s.longitude))
@@ -157,6 +158,7 @@ import java.util.Locale
     val context = LocalContext.current; val scope = rememberCoroutineScope()
     val gpsState by vm.state.collectAsStateWithLifecycle()
     var name by rememberSaveable { mutableStateOf("") }; var size by rememberSaveable { mutableStateOf("Small") }; var address by rememberSaveable { mutableStateOf("") }; var phone by rememberSaveable { mutableStateOf("") }
+    var representativeName by rememberSaveable { mutableStateOf("") }
     var originalClusterId by rememberSaveable { mutableStateOf<String?>(null) }
     var chosenClusterId by rememberSaveable { mutableStateOf<String?>(null) }
     var chosenClusterName by rememberSaveable { mutableStateOf<String?>(null) }
@@ -167,14 +169,14 @@ import java.util.Locale
     var reload by remember { mutableIntStateOf(0) }
     var fields by remember { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
     var unconfirmed by remember { mutableStateOf(false) }
-    LaunchedEffect(id, reload) { if (id != null) try { val s = api.store(id); name = s.name; size = s.sizeCategory; address = s.address.orEmpty(); phone = s.phoneNumber; lat = s.latitude; lng = s.longitude; accuracy = s.gpsAccuracyMeters; originalClusterId = s.clusterId; chosenClusterId = s.clusterId; chosenClusterName = s.clusterName; acceptedAccuracy = true; loaded = true; error = null } catch (e: Exception) { error = readable(e, Operation.STORES) } }
+    LaunchedEffect(id, reload) { if (id != null) try { val s = api.store(id); name = s.name; size = s.sizeCategory; address = s.address.orEmpty(); phone = s.phoneNumber; representativeName = s.representativeName.orEmpty(); lat = s.latitude; lng = s.longitude; accuracy = s.gpsAccuracyMeters; originalClusterId = s.clusterId; chosenClusterId = s.clusterId; chosenClusterName = s.clusterName; acceptedAccuracy = true; loaded = true; error = null } catch (e: Exception) { error = readable(e, Operation.STORES) } }
     LaunchedEffect(gpsState.fix) { gpsState.fix?.let { lat = it.latitude; lng = it.longitude; accuracy = it.accuracy; acceptedAccuracy = it.accuracy <= 25f } }
     val settingsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) vm.checkSettings() else error = "Enable precise location to capture the store GPS fix"
     }
     LaunchedEffect(vm) { vm.settingsEvents.collect { status -> when (status) { is LocationSettingsState.ResolutionRequired -> settingsLauncher.launch(IntentSenderRequest.Builder(status.resolution).build()); LocationSettingsState.Unavailable -> { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)); error = "Enable location services, then tap Capture GPS again" }; LocationSettingsState.Ready -> Unit } } }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants -> if (grants[Manifest.permission.ACCESS_FINE_LOCATION] == true) vm.checkSettings() else denied = true }
-    val valid = name.trim().length in 2..150 && phone.trim().length >= 10 && lat != null && lng != null && accuracy != null && (accuracy!! <= 25 || acceptedAccuracy || gpsState.accepted)
+    val valid = name.trim().length in 2..150 && representativeName.trim().length <= 150 && phone.trim().length >= 10 && lat != null && lng != null && accuracy != null && (accuracy!! <= 25 || acceptedAccuracy || gpsState.accepted)
     fun save(confirmDuplicate: Boolean = false) {
         if (!valid || busy || unconfirmed) return
         busy = true
@@ -184,7 +186,8 @@ import java.util.Locale
         scope.launch {
             try {
                 val body = StoreInput(name.trim(), size, address.trim().ifBlank { null }, phone.trim(), lat!!, lng!!, accuracy,
-                    if (chosenClusterId != originalClusterId) ClusterSelection(chosenClusterId, originalClusterId) else null)
+                    if (chosenClusterId != originalClusterId) ClusterSelection(chosenClusterId, originalClusterId) else null,
+                    representativeName = representativeName.trim())
                 if (id == null) api.createStore(confirmDuplicate, body) else api.updateStore(id, body)
                 nav.popBackStack()
             } catch (failure: Exception) {
@@ -206,6 +209,9 @@ import java.util.Locale
         ValidatedField(name, { name = it; fields -= "name" }, "Name *", fields["name"]?.firstOrNull())
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("Small", "Medium", "Large").forEach { FilterChip(size == it, onClick = { size = it }, label = { Text(it) }) } }
         ValidatedField(address, { address = it; fields -= "address" }, "Address", fields["address"]?.firstOrNull(), minLines = 2)
+        ValidatedField(representativeName, { representativeName = it; fields -= "representativeName" },
+            "Store representative (optional)", fields["representativeName"]?.firstOrNull()
+                ?: "Use 150 characters or fewer.".takeIf { representativeName.trim().length > 150 }, enabled = !busy)
         ValidatedField(phone, { phone = it; fields -= "phoneNumber" }, "Phone number *", fields["phoneNumber"]?.firstOrNull())
         OutlinedButton(onClick = { pickCluster = true }, enabled = !busy && !unconfirmed) {
             Text("Cluster · ${chosenClusterName ?: "Unclustered"}")
