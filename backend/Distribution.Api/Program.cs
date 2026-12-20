@@ -78,7 +78,7 @@ public partial class Program
             }
         }
         AuthEndpoints.Map(app,issuer,audience,key);
-        StoreEndpoints.Map(app); DispatchPointEndpoints.Map(app); ProductEndpoints.Map(app); ReportEndpoints.Map(app); AllocationEndpoints.Map(app);
+        StoreEndpoints.Map(app); StoreClusterEndpoints.Map(app); DispatchPointEndpoints.Map(app); ProductEndpoints.Map(app); ReportEndpoints.Map(app); AllocationEndpoints.Map(app);
         if(migrateAndExit) return;
         await app.RunAsync();
     }

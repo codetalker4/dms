@@ -12,6 +12,7 @@ public class DistributionDb(DbContextOptions<DistributionDb> options):IdentityDb
     public DbSet<ProductPriceHistory> ProductPriceHistory=>Set<ProductPriceHistory>(); public DbSet<StoreProductPrice> StoreProductPrices=>Set<StoreProductPrice>();
     public DbSet<DeliveryAllocation> DeliveryAllocations=>Set<DeliveryAllocation>(); public DbSet<AllocationStop> AllocationStops=>Set<AllocationStop>(); public DbSet<AllocationItem> AllocationItems=>Set<AllocationItem>();
     public DbSet<FulfillmentEvent> FulfillmentEvents=>Set<FulfillmentEvent>();
+    public DbSet<StoreCluster> StoreClusters=>Set<StoreCluster>();
     public DbSet<DispatchPoint> DispatchPoints=>Set<DispatchPoint>();
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -28,6 +29,11 @@ public class DistributionDb(DbContextOptions<DistributionDb> options):IdentityDb
         b.Entity<RefreshToken>().ToTable("refresh_tokens").HasIndex(x=>x.TokenHash).IsUnique();
         b.Entity<RefreshToken>().HasIndex(x=>x.FamilyId);
         b.Entity<Store>().ToTable("stores").HasIndex(x=>x.PhoneNumber);
+        b.Entity<StoreCluster>().ToTable("store_clusters").HasIndex(x=>x.NormalizedName).IsUnique().HasFilter("is_active");
+        b.Entity<StoreCluster>().HasOne<AppUser>().WithMany().HasForeignKey(x=>x.DefaultExecutiveId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<Store>().HasOne(x=>x.Cluster).WithMany().HasForeignKey(x=>x.ClusterId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<Store>().HasIndex(x=>new{x.ClusterId,x.IsActive});
+        b.Entity<AllocationStop>().HasOne<StoreCluster>().WithMany().HasForeignKey(x=>x.SourceClusterId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<DispatchPoint>().ToTable("dispatch_points");
         b.Entity<Store>().HasIndex(x=>x.Name); b.Entity<Store>().HasIndex(x=>new{x.Latitude,x.Longitude});
         b.Entity<Product>().ToTable("products").HasIndex(x=>x.Sku).IsUnique();

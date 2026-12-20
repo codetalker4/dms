@@ -6,7 +6,7 @@ namespace Distribution.Api;
 public static class AllocationEndpoints
 {
     public record ItemInput(Guid ProductId,int Quantity,decimal? UnitPrice,bool SaveAsStorePrice);
-    public record StopInput(Guid StoreId,int Sequence,List<ItemInput> Items);
+    public record StopInput(Guid StoreId,int Sequence,List<ItemInput> Items,Guid? SourceClusterId=null);
     public record AllocationInput(Guid DeliveryExecutiveId,DateOnly DeliveryDate,string? Notes,List<StopInput> Stops);
     public static void Map(WebApplication app)
     {
@@ -24,13 +24,17 @@ public static class AllocationEndpoints
         g.MapGet("/{id:guid}",async(Guid id,DistributionDb db)=>{var a=await db.DeliveryAllocations.AsNoTracking().Include(a=>a.Stops).ThenInclude(s=>s.Items).SingleOrDefaultAsync(a=>a.Id==id);if(a is null)return Results.NotFound();await Enrich([a],db);return Results.Ok(a);}).RequireAuthorization(Permissions.AllocationsRead);
         g.MapPut("/{id:guid}",async(Guid id,AllocationInput x,ClaimsPrincipal user,DistributionDb db)=>{
             await using var tx=await db.Database.BeginTransactionAsync();
+            await FulfillmentEndpoints.LockAllocation(db,id);
             var current=await db.DeliveryAllocations.Include(a=>a.Stops).ThenInclude(s=>s.Items).SingleOrDefaultAsync(a=>a.Id==id);
             Api.Check(current!=null,"Allocation not found",404);Api.Check(current!.Status==AllocationStatus.Draft,"Only drafts can be edited",409);
-            var next=await Build(x,Api.UserId(user),db);
+            var next=await Build(x,Api.UserId(user),db,current.Stops.ToDictionary(stop=>stop.StoreId));
             db.AllocationItems.RemoveRange(current.Stops.SelectMany(s=>s.Items));db.AllocationStops.RemoveRange(current.Stops);
             await db.SaveChangesAsync();
             current.DeliveryExecutiveId=next.DeliveryExecutiveId;current.DeliveryDate=next.DeliveryDate;current.Notes=next.Notes;
-            current.Stops=next.Stops;current.UpdatedAt=DateTime.UtcNow;current.UpdatedBy=Api.UserId(user);
+            current.Stops=next.Stops;
+            foreach(var stop in current.Stops) stop.AllocationId=current.Id;
+            db.AllocationStops.AddRange(current.Stops);
+            current.UpdatedAt=DateTime.UtcNow;current.UpdatedBy=Api.UserId(user);
             await db.SaveChangesAsync();await tx.CommitAsync();return Results.Ok(current);
         }).RequireAuthorization(Permissions.AllocationsUpdate);
         g.MapGet("/pricing-preview",async(Guid storeId,Guid productId,DistributionDb db)=>{
@@ -40,6 +44,7 @@ public static class AllocationEndpoints
         }).RequireAuthorization(Permissions.AllocationsCreate);
         g.MapPost("/{id:guid}/assign",async(Guid id,ClaimsPrincipal user,DistributionDb db)=>{
             await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            await FulfillmentEndpoints.LockAllocation(db,id);
             var allocation=await db.DeliveryAllocations.Include(a=>a.Stops).ThenInclude(s=>s.Items).SingleOrDefaultAsync(a=>a.Id==id);
             Api.Check(allocation!=null,"Allocation not found",404);Api.Check(allocation!.Status==AllocationStatus.Draft,"Only drafts can be assigned",409);
             var stopIds=allocation.Stops.Select(s=>s.StoreId).ToArray();
@@ -99,17 +104,34 @@ public static class AllocationEndpoints
         var stores=await db.Stores.AsNoTracking().Where(s=>ids.Contains(s.Id)).Select(s=>new{s.Id,s.Name,s.Latitude,s.Longitude,s.PhoneNumber}).ToDictionaryAsync(s=>s.Id);
         foreach(var stop in stops)if(stores.TryGetValue(stop.StoreId,out var store)){stop.StoreName=store.Name;stop.PhoneNumber=store.PhoneNumber;stop.Latitude=store.Latitude;stop.Longitude=store.Longitude;}
     }
-    private static async Task<DeliveryAllocation> Build(AllocationInput x,Guid actor,DistributionDb db)
+    private static async Task<DeliveryAllocation> Build(AllocationInput x,Guid actor,DistributionDb db,
+        IReadOnlyDictionary<Guid,AllocationStop>? previousStops=null)
     {
         Api.Check(x.DeliveryDate>=DateOnly.FromDateTime(DateTime.UtcNow)&&x.Stops is {Count:>0}&&x.Stops.Select(s=>s.StoreId).Distinct().Count()==x.Stops.Count&&x.Stops.Select(s=>s.Sequence).Distinct().Count()==x.Stops.Count,"Invalid date or stops");
         var executive=await db.Users.FindAsync(x.DeliveryExecutiveId);
         var eligible=await (from ur in db.UserRoles join rp in db.RolePermissions on ur.RoleId equals rp.RoleId join p in db.Permissions on rp.PermissionId equals p.Id where ur.UserId==x.DeliveryExecutiveId&&p.Code==Permissions.AllocationsReadOwn select ur.UserId).AnyAsync();
         Api.Check(executive is {IsActive:true}&&eligible,"Invalid executive");
         var allocation=new DeliveryAllocation{DeliveryExecutiveId=x.DeliveryExecutiveId,DeliveryDate=x.DeliveryDate,Notes=x.Notes,CreatedBy=actor};
+        var requestedStores=x.Stops.Select(stop=>stop.StoreId).ToArray();
+        var stores=await db.Stores.AsNoTracking().Include(store=>store.Cluster)
+            .Where(store=>requestedStores.Contains(store.Id) && store.IsActive).ToDictionaryAsync(store=>store.Id);
         foreach(var stop in x.Stops){
             Api.Check(stop.Sequence>0&&stop.Items is {Count:>0}&&stop.Items.Select(i=>i.ProductId).Distinct().Count()==stop.Items.Count,"Invalid stop or duplicate product");
-            Api.Check(await db.Stores.AnyAsync(s=>s.Id==stop.StoreId&&s.IsActive),"Store inactive or missing");
+            Api.Check(stores.TryGetValue(stop.StoreId,out var store),"Store inactive or missing");
             var row=new AllocationStop{StoreId=stop.StoreId,Sequence=stop.Sequence};
+            var previous=previousStops?.GetValueOrDefault(stop.StoreId);
+            if (previous?.SourceClusterId!=null)
+            {
+                row.SourceClusterId=previous.SourceClusterId;
+                row.SourceClusterName=previous.SourceClusterName;
+            }
+            else if (stop.SourceClusterId.HasValue)
+            {
+                Api.Check(store!.ClusterId==stop.SourceClusterId && store.Cluster is {IsActive:true},
+                    "An imported store changed clusters. Review the cluster and reload its stops.",409,"cluster_membership_changed");
+                row.SourceClusterId=store.ClusterId;
+                row.SourceClusterName=store.Cluster!.Name;
+            }
             foreach(var input in stop.Items){
                 Api.Check(input.Quantity>0&&(!input.UnitPrice.HasValue||Api.Money(input.UnitPrice.Value)),"Invalid quantity or price");
                 var product=await db.Products.AsNoTracking().SingleOrDefaultAsync(p=>p.Id==input.ProductId&&p.IsActive);Api.Check(product!=null,"Product inactive or missing");

@@ -37,8 +37,18 @@ public abstract class Audited
     public DateTime UpdatedAt {get;set;}=DateTime.UtcNow; public Guid CreatedBy {get;set;} public Guid? UpdatedBy {get;set;}
 }
 public enum StoreSize {Small,Medium,Large}
+public class StoreCluster:Audited
+{
+    public string Name {get;set;}="";
+    public string NormalizedName {get;set;}="";
+    public Guid? DefaultExecutiveId {get;set;}
+    public bool IsActive {get;set;}=true;
+}
 public class Store:Audited
 {
+    public Guid? ClusterId {get;set;}
+    [System.Text.Json.Serialization.JsonIgnore] public StoreCluster? Cluster {get;set;}
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped] public string? ClusterName => Cluster?.Name;
     public string Name {get;set;}=""; public StoreSize SizeCategory {get;set;}
     public string? Address {get;set;} public string PhoneNumber {get;set;}="";
     public double Latitude {get;set;} public double Longitude {get;set;}
@@ -105,6 +115,8 @@ public class AllocationStop
 {
     public Guid Id {get;set;}=Guid.CreateVersion7(); public Guid AllocationId {get;set;}
     public Guid StoreId {get;set;} public int Sequence {get;set;}
+    public Guid? SourceClusterId {get;set;}
+    public string? SourceClusterName {get;set;}
     public List<AllocationItem> Items {get;set;}=[];
     [System.ComponentModel.DataAnnotations.Schema.NotMapped] public string? PhoneNumber {get;set;}
     [System.ComponentModel.DataAnnotations.Schema.NotMapped] public string? StoreName {get;set;}

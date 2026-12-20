@@ -123,6 +123,18 @@ private val darkScheme = darkColorScheme(primary = androidx.compose.ui.graphics.
         }
         composable("support") { Screen("Support", { nav.popBackStack() }) { DiagnosticsActions() } }
         composable("stores") { StoresScreen(api, user, nav) }
+        composable("store-clusters") { StoreClustersScreen(api, nav) }
+        composable("store-cluster/new") { StoreClusterForm(api, nav) }
+        composable("store-cluster/{id}") { entry ->
+            StoreClusterDetail(api, nav, entry.arguments?.getString("id").orEmpty())
+        }
+        composable("store-cluster/{id}/edit") { entry ->
+            StoreClusterForm(api, nav, entry.arguments?.getString("id").orEmpty())
+        }
+        composable("store-cluster/{id}/members/{action}") { entry ->
+            StoreClusterMembers(api, nav, entry.arguments?.getString("id").orEmpty(),
+                remove = entry.arguments?.getString("action") == "remove")
+        }
         composable("dispatch-point") { DispatchPointEditor(api, nav) }
         composable("store/new") { StoreForm(api, nav, null) }
         composable("store/{id}") { entry -> StoreDetail(api, user, nav, entry.arguments?.getString("id") ?: "") }
@@ -185,6 +197,7 @@ private data class HomeTile(val permission: String, val label: String, val route
     signOutError: String?, logout: () -> Unit) {
     val tiles = listOf(
         HomeTile("stores.read", "Stores", "stores", Icons.Default.Store),
+        HomeTile("stores.update", "Store Clusters", "store-clusters", Icons.Default.Place),
         HomeTile("products.read", "Products", "products", Icons.Default.Inventory2),
         HomeTile("reports.read", "Reports", "reports", Icons.Default.Assessment),
         HomeTile("allocations.read", "Allocations", "allocations", Icons.Default.Assignment),

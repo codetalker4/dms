@@ -202,6 +202,7 @@ fun regionError(error: Exception, operation: Operation, detail: Boolean = false)
 
 @Composable fun StoreSummary(store: Store, origin: MapPin?, selected: Boolean, open: () -> Unit) {
     SummaryCard(selected, open, store.name, store.sizeCategory) {
+        Text(store.clusterName ?: "Unclustered", style = MaterialTheme.typography.labelMedium)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(Icons.Default.Phone, "Phone", Modifier.size(16.dp))
             Text(store.phoneNumber)
@@ -220,6 +221,8 @@ fun regionError(error: Exception, operation: Operation, detail: Boolean = false)
     }
     SummaryCard(selected, open, date, if (a.status == "Assigned" && a.readyForWarehouseAt != null) "Ready for warehouse" else a.status) {
         if (!own) Text(a.executiveName ?: "Executive name unavailable")
+        val clusters = a.stops.mapNotNull { it.sourceClusterName }.distinct()
+        if (clusters.isNotEmpty()) Text(clusters.joinToString(), style = MaterialTheme.typography.labelMedium)
         val count = if (a.stops.size == 1) "1 store" else "${a.stops.size} stores"
         Text(a.totalQuantity?.let { "$count · $it units" } ?: count)
         if (own && origin != null) DeliveryRoutes.ordered(origin, a.stops.mapNotNull { it.pin() }).firstOrNull()?.let {

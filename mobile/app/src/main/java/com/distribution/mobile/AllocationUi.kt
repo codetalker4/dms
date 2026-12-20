@@ -132,6 +132,7 @@ data class DispatchLookup(val point: DispatchPoint? = null, val failure: AppFail
                     OutlinedCard(onClick = { selected = stop.storeId }, modifier = Modifier.fillMaxWidth(),
                         border = rowBorder(selected == stop.storeId)) { Column(Modifier.padding(12.dp)) {
                         Text("${stop.sequence}. ${stop.storeName ?: stop.storeId}", style = MaterialTheme.typography.titleMedium)
+                        stop.sourceClusterName?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
                         stop.items.forEach { Text("${it.sku ?: it.productId} × ${it.quantity} · ₹${it.unitPrice}") }
                     } }
                 }
@@ -175,7 +176,11 @@ data class DispatchLookup(val point: DispatchPoint? = null, val failure: AppFail
 }
 
 private data class DraftLine(val product: Product, val quantity: String = "1", val price: String = "", val remember: Boolean = false)
-private data class DraftStop(val store: Store, val lines: List<DraftLine> = emptyList())
+private data class DraftStop(
+    val store: Store,
+    val lines: List<DraftLine> = emptyList(),
+    val sourceCluster: ClusterOption? = null
+)
 
 @Composable fun AllocationWizard(api: Api, nav: NavHostController, id: String? = null) {
     val scope = rememberCoroutineScope()
@@ -186,6 +191,19 @@ private data class DraftStop(val store: Store, val lines: List<DraftLine> = empt
     var unconfirmed by remember { mutableStateOf(false) }
     var pricingErrors by remember { mutableStateOf<Map<Pair<String, String>, String>>(emptyMap()) }
     var pricingPending by remember { mutableStateOf<Set<Pair<String, String>>>(emptySet()) }
+    var pickClusters by rememberSaveable { mutableStateOf(false) }
+    var executiveOverride by rememberSaveable { mutableStateOf(id != null) }
+    var clusterDefaults by remember { mutableStateOf<Map<String, String?>>(emptyMap()) }
+    var importing by remember { mutableStateOf(false) }
+    var importNotice by remember { mutableStateOf<String?>(null) }
+    var storeSearch by rememberSaveable { mutableStateOf("") }
+    val importedClusterIds = stops.mapNotNull { it.sourceCluster?.id }.distinct()
+    val activeExecutives = users.orEmpty().filter { it.isActive }
+    val suggested = AllocationPlanning.sharedExecutive(importedClusterIds.map { clusterDefaults[it] },
+        activeExecutives.map { it.id }.toSet())
+    LaunchedEffect(executiveOverride, suggested) {
+        if (!executiveOverride) executive = suggested.orEmpty()
+    }
     LaunchedEffect(reload) {
         loadError = null
         try {
@@ -209,11 +227,48 @@ private data class DraftStop(val store: Store, val lines: List<DraftLine> = empt
                     DraftStop(storeById.getValue(stop.storeId), stop.items.map { item ->
                         val product = productById.getValue(item.productId)
                         DraftLine(product, item.quantity.toString(), item.unitPrice ?: product.defaultPrice, item.saveAsStorePrice)
-                    })
+                    }, stop.sourceClusterId?.let { ClusterOption(it, stop.sourceClusterName.orEmpty()) })
                 }
                 saved = allocation
             }
         } catch (failure: Exception) { loadError = readable(failure, Operation.ALLOCATIONS) }
+    }
+    fun importClusters(selection: List<ClusterOption>) {
+        if (busy || importing) return
+        pickClusters = false
+        importing = true
+        importNotice = null
+        error = null
+        scope.launch {
+            try {
+                // Fetch the full selection before changing the draft so an incomplete import can be retried.
+                val clusters = selection.map { api.allocationCluster(it.id) }
+                clusterDefaults = clusterDefaults + clusters.associate { it.id to it.defaultExecutiveId }
+                val imports = clusters.flatMap { cluster ->
+                    val source = ClusterOption(cluster.id, cluster.name)
+                    cluster.stores.map { DraftStop(it, sourceCluster = source) }
+                }
+                val memberIds = clusters.associate { cluster -> cluster.id to cluster.stores.map { it.id }.toSet() }
+                var moved = 0
+                val reviewed = stops.map { stop ->
+                    val source = stop.sourceCluster?.id
+                    if (source != null && memberIds[source]?.let { stop.store.id !in it } == true) {
+                        moved++
+                        stop.copy(sourceCluster = null)
+                    } else stop
+                }
+                stops = AllocationPlanning.mergeStops(reviewed, imports, { it.store.id }) { existing, incoming ->
+                    if (existing.sourceCluster == null) existing.copy(sourceCluster = incoming.sourceCluster) else existing
+                }
+                val empty = clusters.filter { it.stores.isEmpty() }.map { it.name }
+                importNotice = listOfNotNull(
+                    if (moved > 0) "$moved moved stores are still selected individually. Review the stop list." else null,
+                    if (empty.isNotEmpty()) "${empty.joinToString()} · No active stores" else null
+                ).joinToString("\n").ifBlank { null }
+            } catch (failure: Exception) {
+                error = regionError(failure, Operation.ALLOCATIONS)
+            } finally { importing = false }
+        }
     }
     fun priceFor(storeId: String, product: Product) {
         val key = storeId to product.id
@@ -237,7 +292,7 @@ private data class DraftStop(val store: Store, val lines: List<DraftLine> = empt
     }
     val stockTotals = AllocationPlanning.totals(stops.flatMap { stop -> stop.lines.map { PlannedQuantity(it.product.id, it.quantity.toIntOrNull() ?: 0) } })
     val shortfalls = stops.flatMap { it.lines }.map { it.product }.distinctBy { it.id }.filter { stockTotals.getOrDefault(it.id, 0) > it.quantityOnHand }
-    fun body() = AllocationInput(executive, date, notes.ifBlank { null }, stops.mapIndexed { index, stop -> AllocationStop(storeId = stop.store.id, sequence = index + 1, items = stop.lines.map { line -> AllocationItem(productId = line.product.id, quantity = line.quantity.toInt(), unitPrice = line.price, saveAsStorePrice = line.remember) }) })
+    fun body() = AllocationInput(executive, date, notes.ifBlank { null }, stops.mapIndexed { index, stop -> AllocationStop(storeId = stop.store.id, sequence = index + 1, sourceClusterId = stop.sourceCluster?.id, items = stop.lines.map { line -> AllocationItem(productId = line.product.id, quantity = line.quantity.toInt(), unitPrice = line.price, saveAsStorePrice = line.remember) }) })
     fun submit(assign: Boolean) {
         if (busy || unconfirmed) return
         busy = true
@@ -256,7 +311,9 @@ private data class DraftStop(val store: Store, val lines: List<DraftLine> = empt
             } catch (failure: Exception) {
                 val mapped = Diagnostics.failure(failure, Operation.ALLOCATIONS)
                 serverShortfalls = mapped.problem?.shortfalls.orEmpty()
-                unconfirmed = mapped.code == "write_unconfirmed" || mapped.code == "conflict"
+                val membershipChanged = mapped.problem?.code in setOf("cluster_membership_changed", "cluster_unavailable")
+                unconfirmed = mapped.code == "write_unconfirmed" || mapped.code == "conflict" && !membershipChanged
+                if (membershipChanged) step = 1
                 error = (if (assign && draftSaved) "Draft saved. Check the assignment before trying again.\n" else "") +
                     Diagnostics.message(mapped)
             } finally { busy = false }
@@ -273,15 +330,68 @@ private data class DraftStop(val store: Store, val lines: List<DraftLine> = empt
         }
         when (step) {
             0 -> {
-                Text("Delivery executive", style = MaterialTheme.typography.titleMedium)
-                users?.forEach { user -> Row { RadioButton(selected = executive == user.id, onClick = { executive = user.id }); Text(user.fullName, modifier = Modifier.clickable { executive = user.id }) } }
-                OutlinedTextField(date, { date = it }, label = { Text("Delivery date (YYYY-MM-DD)") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(notes, { notes = it }, label = { Text("Notes") }, modifier = Modifier.fillMaxWidth())
+                LazyColumn(Modifier.weight(1f).imePadding(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    item {
+                        OutlinedButton(enabled = !importing, onClick = { pickClusters = true }) { Text("Load from clusters") }
+                        if (importing) CircularProgressIndicator(Modifier.size(24.dp))
+                        importNotice?.let { Text(it) }
+                        Text("Delivery executive", style = MaterialTheme.typography.titleMedium)
+                        if (importedClusterIds.isNotEmpty() && suggested == null && !executiveOverride)
+                            Text("Choose the executive for this allocation.")
+                    }
+                    items(activeExecutives, key = { it.id }) { user ->
+                        val choose = { executive = user.id; executiveOverride = true }
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            RadioButton(selected = executive == user.id, onClick = choose)
+                            Text(user.fullName, modifier = Modifier.clickable(onClick = choose))
+                        }
+                    }
+                    item {
+                        if (suggested != null && executiveOverride)
+                            TextButton(onClick = { executiveOverride = false }) { Text("Use cluster default") }
+                        OutlinedTextField(date, { date = it }, label = { Text("Delivery date (YYYY-MM-DD)") },
+                            modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(notes, { notes = it }, label = { Text("Notes") }, modifier = Modifier.fillMaxWidth())
+                    }
+                }
             }
             1 -> {
                 Text("Choose stores and visit order", style = MaterialTheme.typography.titleMedium)
-                LazyColumn(Modifier.weight(1f)) { items(stores.orEmpty()) { store -> val selected = stops.any { it.store.id == store.id }; Row { Checkbox(selected, onCheckedChange = { stops = if (it) stops + DraftStop(store) else stops.filterNot { stop -> stop.store.id == store.id } }); Text("${store.name} · ${store.sizeCategory}") } } }
-                stops.forEachIndexed { index, stop -> Row { Text("${index + 1}. ${stop.store.name}"); TextButton(enabled = index > 0, onClick = { val copy = stops.toMutableList(); copy[index] = copy[index - 1].also { copy[index - 1] = copy[index] }; stops = copy }) { Text("↑") }; TextButton(enabled = index < stops.lastIndex, onClick = { val copy = stops.toMutableList(); copy[index] = copy[index + 1].also { copy[index + 1] = copy[index] }; stops = copy }) { Text("↓") } } }
+                OutlinedButton(enabled = !importing, onClick = { pickClusters = true }) { Text("Load from clusters") }
+                if (importing) CircularProgressIndicator(Modifier.size(24.dp))
+                importNotice?.let { Text(it) }
+                if (executive.isBlank()) Text("Go back to choose the executive for these stops.")
+                LazyColumn(Modifier.weight(1f).imePadding(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    item { Text("${stops.size} selected", style = MaterialTheme.typography.titleSmall) }
+                    items(stops.size, key = { "stop:" + stops[it].store.id }) { index ->
+                        val stop = stops[index]
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("${index + 1}. ${stop.store.name}")
+                                stop.sourceCluster?.let { Text(it.name, style = MaterialTheme.typography.bodySmall) }
+                            }
+                            TextButton(enabled = index > 0, onClick = {
+                                stops = stops.toMutableList().apply { add(index - 1, removeAt(index)) }
+                            }) { Text("↑") }
+                            TextButton(enabled = index < stops.lastIndex, onClick = {
+                                stops = stops.toMutableList().apply { add(index + 1, removeAt(index)) }
+                            }) { Text("↓") }
+                            TextButton(onClick = { stops = stops.filterNot { it.store.id == stop.store.id } }) { Text("Remove") }
+                        }
+                    }
+                    item {
+                        OutlinedTextField(storeSearch, { storeSearch = it }, label = { Text("Search individual stores") },
+                            singleLine = true, modifier = Modifier.fillMaxWidth())
+                    }
+                    val selectedIds = stops.map { it.store.id }.toSet()
+                    items(stores.orEmpty().filter {
+                        it.id !in selectedIds && (it.name.contains(storeSearch, true) || it.clusterName.orEmpty().contains(storeSearch, true))
+                    }, key = { "available:" + it.id }) { store ->
+                        TextButton(onClick = { stops = stops + DraftStop(store) }) {
+                            Text("Add ${store.name} · ${store.clusterName ?: "Unclustered"}")
+                        }
+                    }
+                }
             }
             2 -> {
                 LazyColumn(Modifier.weight(1f)) { items(stops) { stop -> Column { Text(stop.store.name, style = MaterialTheme.typography.titleMedium)
@@ -300,18 +410,32 @@ private data class DraftStop(val store: Store, val lines: List<DraftLine> = empt
             }
             3 -> {
                 Text("Review", style = MaterialTheme.typography.titleLarge)
-                stops.forEach { stop -> Text("${stop.store.name}: ${stop.lines.joinToString { "${it.product.sku} × ${it.quantity} @ ₹${it.price}" }}") }
-                if (shortfalls.isNotEmpty()) Text("Short stock: ${shortfalls.joinToString { "${it.sku} requested ${stockTotals[it.id]}, available ${it.quantityOnHand}" }}", color = MaterialTheme.colorScheme.error)
-                if (serverShortfalls.isNotEmpty()) Text("Server shortfall: ${serverShortfalls.joinToString { "${it.sku} requested ${it.requested}, available ${it.available}" }}", color = MaterialTheme.colorScheme.error)
+                Text(activeExecutives.find { it.id == executive }?.fullName.orEmpty())
+                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(stops, key = { it.store.id }) { stop ->
+                        Text("${stop.store.name}: ${stop.lines.joinToString { "${it.product.sku} × ${it.quantity} @ ₹${it.price}" }}")
+                    }
+                    item {
+                        if (shortfalls.isNotEmpty()) Text("Short stock: ${shortfalls.joinToString { "${it.sku} requested ${stockTotals[it.id]}, available ${it.quantityOnHand}" }}", color = MaterialTheme.colorScheme.error)
+                        if (serverShortfalls.isNotEmpty()) Text("Server shortfall: ${serverShortfalls.joinToString { "${it.sku} requested ${it.requested}, available ${it.available}" }}", color = MaterialTheme.colorScheme.error)
+                    }
+                }
                 Button(enabled = !busy && !unconfirmed, onClick = { submit(assign = false) }) { Text("Save as Draft") }
                 Button(enabled = !busy && !unconfirmed && shortfalls.isEmpty(), onClick = { submit(assign = true) }) { Text("Assign") }
             }
         }
-        if (step < 3) Button(enabled = when (step) { 0 -> executive.isNotBlank() && runCatching { !LocalDate.parse(date).isBefore(LocalDate.now()) }.getOrDefault(false); 1 -> stops.isNotEmpty(); else -> stops.all { it.lines.isNotEmpty() && it.lines.all { line -> (line.quantity.toIntOrNull() ?: 0) > 0 && line.price.toBigDecimalOrNull()?.signum() == 1 } } }, onClick = { step++ }) { Text("Next") }
+        if (step < 3) Button(enabled = !importing && when (step) {
+            0 -> activeExecutives.any { it.id == executive } && runCatching { !LocalDate.parse(date).isBefore(LocalDate.now()) }.getOrDefault(false)
+            1 -> activeExecutives.any { it.id == executive } && stops.isNotEmpty()
+            else -> stops.all { it.lines.isNotEmpty() && it.lines.all { line ->
+                (line.quantity.toIntOrNull() ?: 0) > 0 && line.price.toBigDecimalOrNull()?.signum() == 1
+            } }
+        }, onClick = { step++ }) { Text("Next") }
     }
+    if (pickClusters) ClusterPicker(api, { pickClusters = false }, multiple = true, onSelect = ::importClusters)
 }
 
-private suspend fun <T> loadPages(fetch: suspend (Int) -> Page<T>): List<T> {
+internal suspend fun <T> loadPages(fetch: suspend (Int) -> Page<T>): List<T> {
     val rows = mutableListOf<T>()
     var page = 1
     do {

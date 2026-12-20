@@ -30,9 +30,13 @@ import java.util.Locale
 
 @Composable fun StoresScreen(api: Api, user: User, nav: NavHostController) {
     var search by rememberSaveable { mutableStateOf("") }; var size by rememberSaveable { mutableStateOf("All") }
-    var page by rememberSaveable { mutableIntStateOf(1) }; var data by remember(search, size, page) { mutableStateOf<Page<Store>?>(null) }; var error by remember(search, size, page) { mutableStateOf<String?>(null) }; var reload by remember { mutableIntStateOf(0) }
-    LaunchedEffect(search, size, page, reload) {
-        try { data = api.stores(search.takeIf { it.isNotBlank() }, size.takeUnless { it == "All" }, page = page); error = null }
+    var clusterId by rememberSaveable { mutableStateOf<String?>(null) }
+    var clusterLabel by rememberSaveable { mutableStateOf("All") }
+    var pickCluster by rememberSaveable { mutableStateOf(false) }
+    var page by rememberSaveable { mutableIntStateOf(1) }; var data by remember(search, size, page, clusterId) { mutableStateOf<Page<Store>?>(null) }; var error by remember(search, size, page, clusterId) { mutableStateOf<String?>(null) }; var reload by remember { mutableIntStateOf(0) }
+    LaunchedEffect(search, size, page, reload, clusterId) {
+        try { data = api.stores(search.takeIf { it.isNotBlank() }, size.takeUnless { it == "All" }, page = page,
+            clusterId = clusterId?.takeIf { it.isNotEmpty() }, unclustered = true.takeIf { clusterId == "" }); error = null }
         catch (failure: Exception) { error = regionError(failure, Operation.STORES) }
     }
     var mapReload by remember { mutableIntStateOf(0) }
@@ -62,6 +66,7 @@ import java.util.Locale
                             FilterChip(size == it, onClick = { size = it; page = 1 }, label = { Text(it) })
                         }
                     }
+                    OutlinedButton(onClick = { pickCluster = true }) { Text("Cluster · $clusterLabel") }
                     RegionNotice(error) { reload++ }
                     if (data == null && error == null) CircularProgressIndicator()
                     if (data?.items?.isEmpty() == true) EmptyRegion("No stores found")
@@ -78,6 +83,19 @@ import java.util.Locale
             }
         }
     }
+    if (pickCluster) ClusterPicker(api, { pickCluster = false }, shortcuts = listOf("All", "Unclustered"),
+        onShortcut = {
+            clusterId = if (it == "Unclustered") "" else null
+            clusterLabel = it
+            page = 1
+            pickCluster = false
+        }, onSelect = {
+            clusterId = it.single().id
+            clusterLabel = it.single().name
+            page = 1
+            pickCluster = false
+        })
+
 }
 
 @Composable fun StoreDetail(api: Api, user: User, nav: NavHostController, id: String) {
@@ -101,6 +119,7 @@ import java.util.Locale
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(s.name, style = MaterialTheme.typography.headlineSmall)
                         Text(s.sizeCategory)
+                        Text(s.clusterName ?: "Unclustered")
                         Text(s.phoneNumber)
                         s.address?.let { Text(it) }
                         Text(String.format(Locale.US, "%.6f, %.6f", s.latitude, s.longitude))
@@ -138,13 +157,17 @@ import java.util.Locale
     val context = LocalContext.current; val scope = rememberCoroutineScope()
     val gpsState by vm.state.collectAsStateWithLifecycle()
     var name by rememberSaveable { mutableStateOf("") }; var size by rememberSaveable { mutableStateOf("Small") }; var address by rememberSaveable { mutableStateOf("") }; var phone by rememberSaveable { mutableStateOf("") }
+    var originalClusterId by rememberSaveable { mutableStateOf<String?>(null) }
+    var chosenClusterId by rememberSaveable { mutableStateOf<String?>(null) }
+    var chosenClusterName by rememberSaveable { mutableStateOf<String?>(null) }
+    var pickCluster by rememberSaveable { mutableStateOf(false) }
     var lat by rememberSaveable { mutableStateOf<Double?>(null) }; var lng by rememberSaveable { mutableStateOf<Double?>(null) }; var accuracy by rememberSaveable { mutableStateOf<Float?>(null) }
     var busy by remember { mutableStateOf(false) }; var error by remember { mutableStateOf<String?>(null) }; var duplicate by remember { mutableStateOf<List<DuplicateStore>>(emptyList()) }; var acceptedAccuracy by remember { mutableStateOf(false) }; var rationale by remember { mutableStateOf(false) }; var denied by remember { mutableStateOf(false) }
     var loaded by remember(id) { mutableStateOf(id == null) }
     var reload by remember { mutableIntStateOf(0) }
     var fields by remember { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
     var unconfirmed by remember { mutableStateOf(false) }
-    LaunchedEffect(id, reload) { if (id != null) try { val s = api.store(id); name = s.name; size = s.sizeCategory; address = s.address.orEmpty(); phone = s.phoneNumber; lat = s.latitude; lng = s.longitude; accuracy = s.gpsAccuracyMeters; acceptedAccuracy = true; loaded = true; error = null } catch (e: Exception) { error = readable(e, Operation.STORES) } }
+    LaunchedEffect(id, reload) { if (id != null) try { val s = api.store(id); name = s.name; size = s.sizeCategory; address = s.address.orEmpty(); phone = s.phoneNumber; lat = s.latitude; lng = s.longitude; accuracy = s.gpsAccuracyMeters; originalClusterId = s.clusterId; chosenClusterId = s.clusterId; chosenClusterName = s.clusterName; acceptedAccuracy = true; loaded = true; error = null } catch (e: Exception) { error = readable(e, Operation.STORES) } }
     LaunchedEffect(gpsState.fix) { gpsState.fix?.let { lat = it.latitude; lng = it.longitude; accuracy = it.accuracy; acceptedAccuracy = it.accuracy <= 25f } }
     val settingsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) vm.checkSettings() else error = "Enable precise location to capture the store GPS fix"
@@ -160,7 +183,8 @@ import java.util.Locale
         duplicate = emptyList()
         scope.launch {
             try {
-                val body = StoreInput(name.trim(), size, address.trim().ifBlank { null }, phone.trim(), lat!!, lng!!, accuracy)
+                val body = StoreInput(name.trim(), size, address.trim().ifBlank { null }, phone.trim(), lat!!, lng!!, accuracy,
+                    if (chosenClusterId != originalClusterId) ClusterSelection(chosenClusterId, originalClusterId) else null)
                 if (id == null) api.createStore(confirmDuplicate, body) else api.updateStore(id, body)
                 nav.popBackStack()
             } catch (failure: Exception) {
@@ -183,6 +207,9 @@ import java.util.Locale
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("Small", "Medium", "Large").forEach { FilterChip(size == it, onClick = { size = it }, label = { Text(it) }) } }
         ValidatedField(address, { address = it; fields -= "address" }, "Address", fields["address"]?.firstOrNull(), minLines = 2)
         ValidatedField(phone, { phone = it; fields -= "phoneNumber" }, "Phone number *", fields["phoneNumber"]?.firstOrNull())
+        OutlinedButton(onClick = { pickCluster = true }, enabled = !busy && !unconfirmed) {
+            Text("Cluster · ${chosenClusterName ?: "Unclustered"}")
+        }
         Button(enabled = !gpsState.capturing, onClick = { if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED) vm.checkSettings() else rationale = true }) { Text(if (lat == null) "Capture GPS location" else "Re-capture GPS") }
         if (gpsState.capturing) { CircularProgressIndicator(); Text("Capturing high accuracy GPS… ${gpsState.accuracy?.let { "±${it.toInt()} m" } ?: ""}") }
         if (lat != null && lng != null) Text(String.format(Locale.US, "%.6f, %.6f · ±%.1f m", lat, lng, accuracy ?: 0f))
@@ -192,6 +219,16 @@ import java.util.Locale
         Button(enabled = valid && !busy && !unconfirmed, onClick = { save() }, modifier = Modifier.fillMaxWidth()) { Text("Save") }
         }
     }
+    if (pickCluster) ClusterPicker(api, { pickCluster = false }, shortcuts = listOf("Unclustered"),
+        onShortcut = {
+            chosenClusterId = null
+            chosenClusterName = null
+            pickCluster = false
+        }, onSelect = {
+            chosenClusterId = it.single().id
+            chosenClusterName = it.single().name
+            pickCluster = false
+        })
     if (rationale) AlertDialog(onDismissRequest = { rationale = false }, title = { Text("Location needed") }, text = { Text("Capture the store's precise GPS coordinates for delivery planning.") }, confirmButton = { TextButton(onClick = { rationale = false; launcher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }) { Text("Continue") } }, dismissButton = { TextButton(onClick = { rationale = false }) { Text("Cancel") } })
     if (denied) AlertDialog(onDismissRequest = { denied = false }, title = { Text("Location permission denied") }, text = { Text("Allow precise location in app settings to add a store.") }, confirmButton = { TextButton(onClick = { denied = false; context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))) }) { Text("Settings") } }, dismissButton = { TextButton(onClick = { denied = false }) { Text("Close") } })
     if (gpsState.fix != null && gpsState.fix!!.accuracy > 25f && !gpsState.accepted) AlertDialog(onDismissRequest = {}, title = { Text("Low GPS accuracy") }, text = { Text("Current accuracy is ±${accuracy?.toInt()} m. Retry outdoors or use this fix.") }, confirmButton = { TextButton(onClick = { vm.useAnyway() }) { Text("Use anyway") } }, dismissButton = { TextButton(onClick = vm::checkSettings) { Text("Retry") } })
