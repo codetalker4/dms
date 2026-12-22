@@ -30,13 +30,14 @@ public static class StoreClusterEndpoints
         manager.MapGet("/nearby", Nearby);
     }
 
-    private static async Task<IResult> Options(DistributionDb db, string? search, int page=1, int pageSize=20)
+    private static async Task<IResult> Options(DistributionDb db, string? search, int page=1, int pageSize=20,int? dispatchPointId=null)
     {
         var (number,size) = Api.Paging(page,pageSize);
         var query = Search(db.StoreClusters.AsNoTracking().Where(c=>c.IsActive),search);
+        if (dispatchPointId.HasValue) query=query.Where(c=>c.DispatchPointId==dispatchPointId);
         var count = await query.CountAsync();
         var items = await query.OrderBy(c=>c.Name).ThenBy(c=>c.Id).Skip((number-1)*size).Take(size)
-            .Select(c=>new {c.Id,c.Name}).ToListAsync();
+            .Select(c=>new {c.Id,c.Name,c.DispatchPointId,dispatchPointName=c.DispatchPoint==null?null:c.DispatchPoint.Name}).ToListAsync();
         return Results.Ok(Api.Page(items,number,size,count));
     }
 
@@ -56,12 +57,13 @@ public static class StoreClusterEndpoints
         return Results.Ok(Api.Page(items,number,size,count));
     }
 
-    private sealed record ClusterSummary(Guid Id,string Name,Guid? DefaultExecutiveId,string? DefaultExecutiveName,int StoreCount);
+    private sealed record ClusterSummary(Guid Id,string Name,Guid? DefaultExecutiveId,string? DefaultExecutiveName,int StoreCount,DispatchOrigin? DispatchOrigin);
 
     private static IQueryable<ClusterSummary> Summaries(DistributionDb db,IQueryable<StoreCluster> query) =>
         query.Select(c=>new ClusterSummary(c.Id,c.Name,c.DefaultExecutiveId,
             db.Users.Where(u=>u.Id==c.DefaultExecutiveId).Select(u=>u.FullName).FirstOrDefault(),
-            db.Stores.Count(s=>s.ClusterId==c.Id)));
+            db.Stores.Count(s=>s.ClusterId==c.Id),
+            c.DispatchPoint==null?null:new DispatchOrigin(c.DispatchPoint.Id,c.DispatchPoint.Name,c.DispatchPoint.Latitude,c.DispatchPoint.Longitude)));
 
     private static async Task<IResult> Detail(Guid id, DistributionDb db)
     {
@@ -168,16 +170,18 @@ public static class StoreClusterEndpoints
         Api.Check(store.ClusterId==expected,"A store changed clusters. Refresh and review the selection.",409,"cluster_membership_changed");
     }
 
-    private static async Task<IResult> AllocationStores(Guid id,DistributionDb db)
+    private static async Task<IResult> AllocationStores(Guid id,DistributionDb db,int? dispatchPointId=null)
     {
         await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead);
         var cluster=await db.StoreClusters.AsNoTracking().SingleOrDefaultAsync(c=>c.Id==id && c.IsActive);
         Api.Check(cluster!=null,"This cluster is unavailable.",404);
+        Api.Check(!dispatchPointId.HasValue||cluster!.DispatchPointId==dispatchPointId,
+            "This cluster no longer belongs to the selected dispatch point. Refresh and review the selection.",409,"dispatch_cluster_changed");
         var preferred=await ActiveExecutives(db).Where(u=>u.Id==cluster!.DefaultExecutiveId).Select(u=>(Guid?)u.Id).SingleOrDefaultAsync();
-        var stores=await db.Stores.AsNoTracking().Include(s=>s.Cluster).Where(s=>s.ClusterId==id && s.IsActive)
+        var stores=await db.Stores.AsNoTracking().Include(s=>s.Cluster).ThenInclude(c=>c!.DispatchPoint).Where(s=>s.ClusterId==id && s.IsActive)
             .OrderBy(s=>s.Name).ThenBy(s=>s.Id).ToListAsync();
         await tx.CommitAsync();
-        return Results.Ok(new {cluster!.Id,cluster.Name,defaultExecutiveId=preferred,stores});
+        return Results.Ok(new {cluster!.Id,cluster.Name,cluster.DispatchPointId,defaultExecutiveId=preferred,stores});
     }
 
     private static async Task<IResult> Nearby(double latitude,double longitude,DistributionDb db,double radiusKm=5,int page=1,int pageSize=20)

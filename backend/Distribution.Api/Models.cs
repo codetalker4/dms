@@ -39,6 +39,8 @@ public abstract class Audited
 public enum StoreSize {Small,Medium,Large}
 public class StoreCluster:Audited
 {
+    public int? DispatchPointId {get;set;}
+    [System.Text.Json.Serialization.JsonIgnore] public DispatchPoint? DispatchPoint {get;set;}
     public string Name {get;set;}="";
     public string NormalizedName {get;set;}="";
     public Guid? DefaultExecutiveId {get;set;}
@@ -49,6 +51,7 @@ public class Store:Audited
     public Guid? ClusterId {get;set;}
     [System.Text.Json.Serialization.JsonIgnore] public StoreCluster? Cluster {get;set;}
     [System.ComponentModel.DataAnnotations.Schema.NotMapped] public string? ClusterName => Cluster?.Name;
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped] public DispatchOrigin? DispatchOrigin => Cluster?.DispatchPoint?.Origin();
     public string Name {get;set;}=""; public StoreSize SizeCategory {get;set;}
     public string? Address {get;set;} public string PhoneNumber {get;set;}="";
     public string? RepresentativeName {get;set;}
@@ -56,14 +59,26 @@ public class Store:Audited
     public float GpsAccuracyMeters {get;set;} public DateTime GpsCapturedAt {get;set;}=DateTime.UtcNow;
     public bool IsActive {get;set;}=true;
 }
-public class DispatchPoint
+public class FactoryLocation
 {
     public int Id {get;set;}=1;
-    public string Name {get;set;}="Dispatch Point";
     public double Latitude {get;set;}
     public double Longitude {get;set;}
     public DateTime UpdatedAt {get;set;}=DateTime.UtcNow;
     public Guid UpdatedBy {get;set;}
+}
+public record DispatchOrigin(int Id,string Name,double Latitude,double Longitude);
+public class DispatchPoint
+{
+    public int Id {get;set;}
+    public int FactoryId {get;set;}=1;
+    public string Name {get;set;}="";
+    public double Latitude {get;set;}
+    public double Longitude {get;set;}
+    public bool IsActive {get;set;}=true;
+    public DateTime UpdatedAt {get;set;}=DateTime.UtcNow;
+    public Guid UpdatedBy {get;set;}
+    public DispatchOrigin Origin()=>new(Id,Name,Latitude,Longitude);
 }
 public class Product:Audited
 {
@@ -100,6 +115,11 @@ public class StoreProductPrice
 public enum AllocationStatus {Draft,Assigned,Cancelled,Completed}
 public class DeliveryAllocation:Audited
 {
+    public int? DispatchPointId {get;set;}
+    [System.Text.Json.Serialization.JsonIgnore] public string? DispatchName {get;set;}
+    [System.Text.Json.Serialization.JsonIgnore] public double? DispatchLatitude {get;set;}
+    [System.Text.Json.Serialization.JsonIgnore] public double? DispatchLongitude {get;set;}
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped] public DispatchOrigin? DispatchOrigin {get;set;}
     [System.ComponentModel.DataAnnotations.Schema.NotMapped] public string? ExecutiveName {get;set;}
     [System.ComponentModel.DataAnnotations.Schema.NotMapped] public long? TotalQuantity {get;set;}
     public Guid DeliveryExecutiveId {get;set;} public DateOnly DeliveryDate {get;set;}

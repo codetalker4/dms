@@ -14,6 +14,7 @@ public class DistributionDb(DbContextOptions<DistributionDb> options):IdentityDb
     public DbSet<FulfillmentEvent> FulfillmentEvents=>Set<FulfillmentEvent>();
     public DbSet<StoreCluster> StoreClusters=>Set<StoreCluster>();
     public DbSet<DispatchPoint> DispatchPoints=>Set<DispatchPoint>();
+    public DbSet<FactoryLocation> FactoryLocations=>Set<FactoryLocation>();
     protected override void OnModelCreating(ModelBuilder b)
     {
         base.OnModelCreating(b);
@@ -35,6 +36,10 @@ public class DistributionDb(DbContextOptions<DistributionDb> options):IdentityDb
         b.Entity<Store>().HasIndex(x=>new{x.ClusterId,x.IsActive});
         b.Entity<AllocationStop>().HasOne<StoreCluster>().WithMany().HasForeignKey(x=>x.SourceClusterId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<DispatchPoint>().ToTable("dispatch_points");
+        b.Entity<FactoryLocation>().ToTable("factory_locations").Property(x=>x.Id).ValueGeneratedNever();
+        b.Entity<DispatchPoint>().HasOne<FactoryLocation>().WithMany().HasForeignKey(x=>x.FactoryId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<StoreCluster>().HasOne(x=>x.DispatchPoint).WithMany().HasForeignKey(x=>x.DispatchPointId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<DeliveryAllocation>().HasOne<DispatchPoint>().WithMany().HasForeignKey(x=>x.DispatchPointId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<Store>().Property(x=>x.RepresentativeName).HasMaxLength(150);
         b.Entity<Store>().HasIndex(x=>x.Name); b.Entity<Store>().HasIndex(x=>new{x.Latitude,x.Longitude});
         b.Entity<Product>().ToTable("products").HasIndex(x=>x.Sku).IsUnique();

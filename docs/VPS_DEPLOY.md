@@ -91,6 +91,13 @@ sudo ufw allow 80/tcp
 sudo ufw status
 ```
 
+## Enable multiple dispatch points
+
+1. Deploy the API and run its database migration before distributing the Android update. Leave `Dispatch__MultiPointEnabled` unset or `false` during the upgrade. The migration copies the old location into both **Factory** and **Legacy Dispatch Point**, puts existing active clusters under the legacy point, and preserves the origin for existing assigned deliveries. If there was no saved location, set the Factory location and assign clusters during setup.
+2. Update the Android app on manager and driver phones. Verify that an existing delivery still shows the expected pickup and that store navigation works.
+3. Add `Dispatch__MultiPointEnabled=true` to `/opt/distribution/api.env` and restart `distribution-api.service`. In the app, open **Factory and Dispatch Points**, add the points, and use **Assign clusters** to move clusters to their new points. Review any existing drafts affected by those moves before assigning them.
+4. Check **My Deliveries** for two allocations from different points. Each must show its own pickup location. Keep the flag enabled once multiple points are in use; turning it off would return older clients to a single legacy origin. Use a forward fix for any database changes after cutover.
+
 ## Create a deployment SSH key
 
 The following commands are for **Windows PowerShell on your PC**. Replace the example IP, then run the block. `ssh-keygen` asks for a passphrase; press Enter twice for an empty passphrase so GitHub Actions can use this dedicated key without a prompt.

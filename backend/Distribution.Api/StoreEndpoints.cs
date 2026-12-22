@@ -26,13 +26,13 @@ public static class StoreEndpoints
         }).RequireAuthorization(Permissions.StoresCreate);
         g.MapGet("/",async(string? search,StoreSize? sizeCategory,bool? isActive,DistributionDb db,int page=1,int pageSize=20,Guid? clusterId=null,bool unclustered=false)=>{
             Api.Check(!clusterId.HasValue||!unclustered,"Choose a cluster or Unclustered.");
-            var q=db.Stores.AsNoTracking().Include(s=>s.Cluster).AsQueryable();
+            var q=db.Stores.AsNoTracking().Include(s=>s.Cluster).ThenInclude(c=>c!.DispatchPoint).AsQueryable();
             if(clusterId.HasValue)q=q.Where(s=>s.ClusterId==clusterId);if(unclustered)q=q.Where(s=>s.ClusterId==null);
             if(!string.IsNullOrWhiteSpace(search))q=q.Where(s=>EF.Functions.ILike(s.Name,$"%{search}%")||s.PhoneNumber.Contains(search));
             if(sizeCategory.HasValue)q=q.Where(s=>s.SizeCategory==sizeCategory.Value);if(isActive.HasValue)q=q.Where(s=>s.IsActive==isActive.Value);
             var (p,size)=Api.Paging(page,pageSize);var count=await q.CountAsync();var items=await q.OrderBy(s=>s.Name).ThenBy(s=>s.Id).Skip((p-1)*size).Take(size).ToListAsync();return Results.Ok(Api.Page(items,p,size,count));
         }).RequireAuthorization(Permissions.StoresRead);
-        g.MapGet("/{id:guid}",async(Guid id,DistributionDb db)=>await db.Stores.AsNoTracking().Include(s=>s.Cluster).SingleOrDefaultAsync(s=>s.Id==id) is { } s?Results.Ok(s):Results.NotFound()).RequireAuthorization(Permissions.StoresRead);
+        g.MapGet("/{id:guid}",async(Guid id,DistributionDb db)=>await db.Stores.AsNoTracking().Include(s=>s.Cluster).ThenInclude(c=>c!.DispatchPoint).SingleOrDefaultAsync(s=>s.Id==id) is { } s?Results.Ok(s):Results.NotFound()).RequireAuthorization(Permissions.StoresRead);
         g.MapPut("/{id:guid}",async(Guid id,StoreInput x,ClaimsPrincipal user,DistributionDb db)=>{
             Validate(x);
             await using var tx=await db.Database.BeginTransactionAsync();

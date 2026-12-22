@@ -8,7 +8,7 @@ Base path: `/api/v1`. JSON uses camelCase. Protected routes take `Authorization:
 | Auth | `POST /auth/logout`, `GET /auth/me` | Authenticated |
 | Users | `POST /users`, `GET /users`, `PATCH /users/{id}/status`, `POST /users/{id}/reset-password` | `users.create`, `.read`, or `.update` |
 | Stores | `POST /stores`, `GET /stores`, `GET /stores/{id}`, `PUT /stores/{id}`, `PATCH /stores/{id}/status` | `stores.create`, `.read`, or `.update` |
-| Dispatch Point | `GET /dispatch-point`, `PUT /dispatch-point` | Allocation readers can read; `allocations.update` can update |
+| Factory and Dispatch Points | `GET /dispatch-points`, `GET /dispatch-points/{id}`, `PUT /factory`, `POST /dispatch-points`, `PUT /dispatch-points/{id}`, `POST /dispatch-points/{id}/archive` | Allocation planners can read; `allocations.update` for changes |
 | Products | `POST /products`, `GET /products`, `GET /products/{id}`, `PUT /products/{id}`, `POST /products/{id}/stock-adjustments`, `PATCH /products/{id}/status` | `products.create`, `.read`, or `.update` |
 | Reports | `GET /reports/inventory-summary`, `GET /reports/products/{id}/quantity-history`, `GET /reports/products/{id}/price-history`, `GET /reports/products/{id}/export?type=quantity\|price&format=csv` | `reports.read` |
 | Allocations | `POST /allocations`, `GET /allocations`, `GET /allocations/{id}`, `PUT /allocations/{id}`, `POST /allocations/{id}/assign`, `POST /allocations/{id}/cancel`, `GET /allocations/pricing-preview` | `allocations.create`, `.read`, or `.update` |
@@ -24,6 +24,14 @@ Diagnostics accepts a JSON array of 1 to 20 events, up to 32 KiB total. Each eve
 `GET /dispatch-point` returns 204 No Content until a manager sets it. `PUT /dispatch-point` takes `{ latitude, longitude }`. Allocation responses include the executive name, total quantity, and each stop's current store name, phone number, and coordinates; writes still use `storeId` and `sequence`.
 
 Store creation may return 409 with `duplicates` in `ProblemDetails.extensions`; retry with `?confirmDuplicate=true` after user confirmation. Allocation assignment may return 409 with `shortfalls` in the extensions. Product SKU is immutable; including `sku` in an update returns 400.
+
+## Factory and Dispatch Points
+
+- `GET /dispatch-points` returns `factory`, active `points` (with cluster counts), and `multiPointEnabled`. The Factory accepts latitude and longitude. Dispatch points also require a name. Managers can archive unused points; points with clusters, drafts, or assigned deliveries must be cleared first.
+- Use `PUT /dispatch-points/{id}/clusters` to move clusters to a point and `POST /dispatch-points/{id}/clusters/remove` to unassign them. Both accept `{"clusters":[{"clusterId":"…","expectedDispatchPointId":null}]}`. Use the currently assigned ID instead of `null` when moving an assigned cluster. Stale bulk requests fail without applying any of the moves.
+- `GET /store-clusters/options?dispatchPointId={id}` filters the picker. Include the same query parameter on `GET /store-clusters/{id}/allocation-stores` to catch moves between picking and loading. Store and cluster reads expose `dispatchOrigin` when assigned.
+- Once enabled, allocation writes require `dispatchPointId`. The API checks store coverage at draft save and assignment. Unclustered stores may be added individually. Draft reads show the point's current location; assigned and completed deliveries show the saved `dispatchOrigin` (ID, name, latitude and longitude). A historical delivery without an origin still supports individual store navigation.
+- During rollout, the legacy `GET/PUT /dispatch-point` remains available while `Dispatch:MultiPointEnabled` is false. After cutover GET returns 204 and PUT returns `dispatch_upgrade_required`. See the [VPS rollout steps](VPS_DEPLOY.md#enable-multiple-dispatch-points).
 
 ## Delivery confirmation and warehouse reconciliation
 

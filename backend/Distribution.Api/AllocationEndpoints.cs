@@ -7,13 +7,13 @@ public static class AllocationEndpoints
 {
     public record ItemInput(Guid ProductId,int Quantity,decimal? UnitPrice,bool SaveAsStorePrice);
     public record StopInput(Guid StoreId,int Sequence,List<ItemInput> Items,Guid? SourceClusterId=null);
-    public record AllocationInput(Guid DeliveryExecutiveId,DateOnly DeliveryDate,string? Notes,List<StopInput> Stops);
+    public record AllocationInput(Guid DeliveryExecutiveId,DateOnly DeliveryDate,string? Notes,List<StopInput> Stops,int? DispatchPointId=null);
     public static void Map(WebApplication app)
     {
         var g=app.MapGroup("/api/v1/allocations");
-        g.MapPost("/",async(AllocationInput x,ClaimsPrincipal user,DistributionDb db)=>{
+        g.MapPost("/",async(AllocationInput x,ClaimsPrincipal user,DistributionDb db,IConfiguration config)=>{
             await using var tx=await db.Database.BeginTransactionAsync();
-            var allocation=await Build(x,Api.UserId(user),db);
+            var allocation=await Build(x,Api.UserId(user),db,config);
             db.DeliveryAllocations.Add(allocation);await db.SaveChangesAsync();await tx.CommitAsync();
             return Results.Created($"/api/v1/allocations/{allocation.Id}",allocation);
         }).RequireAuthorization(Permissions.AllocationsCreate);
@@ -22,15 +22,16 @@ public static class AllocationEndpoints
             var (pg,size)=Api.Paging(page,pageSize);var count=await q.CountAsync();var items=await q.OrderByDescending(a=>a.DeliveryDate).Skip((pg-1)*size).Take(size).Include(a=>a.Stops).ToListAsync();await Enrich(items,db);return Results.Ok(Api.Page(items,pg,size,count));
         }).RequireAuthorization(Permissions.AllocationsRead);
         g.MapGet("/{id:guid}",async(Guid id,DistributionDb db)=>{var a=await db.DeliveryAllocations.AsNoTracking().Include(a=>a.Stops).ThenInclude(s=>s.Items).SingleOrDefaultAsync(a=>a.Id==id);if(a is null)return Results.NotFound();await Enrich([a],db);return Results.Ok(a);}).RequireAuthorization(Permissions.AllocationsRead);
-        g.MapPut("/{id:guid}",async(Guid id,AllocationInput x,ClaimsPrincipal user,DistributionDb db)=>{
+        g.MapPut("/{id:guid}",async(Guid id,AllocationInput x,ClaimsPrincipal user,DistributionDb db,IConfiguration config)=>{
             await using var tx=await db.Database.BeginTransactionAsync();
             await FulfillmentEndpoints.LockAllocation(db,id);
             var current=await db.DeliveryAllocations.Include(a=>a.Stops).ThenInclude(s=>s.Items).SingleOrDefaultAsync(a=>a.Id==id);
             Api.Check(current!=null,"Allocation not found",404);Api.Check(current!.Status==AllocationStatus.Draft,"Only drafts can be edited",409);
-            var next=await Build(x,Api.UserId(user),db,current.Stops.ToDictionary(stop=>stop.StoreId));
+            var next=await Build(x,Api.UserId(user),db,config,current.Stops.ToDictionary(stop=>stop.StoreId));
             db.AllocationItems.RemoveRange(current.Stops.SelectMany(s=>s.Items));db.AllocationStops.RemoveRange(current.Stops);
             await db.SaveChangesAsync();
             current.DeliveryExecutiveId=next.DeliveryExecutiveId;current.DeliveryDate=next.DeliveryDate;current.Notes=next.Notes;
+            current.DispatchPointId=next.DispatchPointId;current.DispatchOrigin=next.DispatchOrigin;
             current.Stops=next.Stops;
             foreach(var stop in current.Stops) stop.AllocationId=current.Id;
             db.AllocationStops.AddRange(current.Stops);
@@ -42,13 +43,21 @@ public static class AllocationEndpoints
             var standing=await db.StoreProductPrices.Where(x=>x.StoreId==storeId&&x.ProductId==productId).Select(x=>(decimal?)x.Price).SingleOrDefaultAsync();
             return Results.Ok(new{defaultPrice=p!.DefaultPrice,storePrice=standing,effectivePrice=PriceResolver.Resolve(p.DefaultPrice,standing,null)});
         }).RequireAuthorization(Permissions.AllocationsCreate);
-        g.MapPost("/{id:guid}/assign",async(Guid id,ClaimsPrincipal user,DistributionDb db)=>{
+        g.MapPost("/{id:guid}/assign",async(Guid id,ClaimsPrincipal user,DistributionDb db,IConfiguration config)=>{
             await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
             await FulfillmentEndpoints.LockAllocation(db,id);
             var allocation=await db.DeliveryAllocations.Include(a=>a.Stops).ThenInclude(s=>s.Items).SingleOrDefaultAsync(a=>a.Id==id);
             Api.Check(allocation!=null,"Allocation not found",404);Api.Check(allocation!.Status==AllocationStatus.Draft,"Only drafts can be assigned",409);
             var stopIds=allocation.Stops.Select(s=>s.StoreId).ToArray();
-            Api.Check(await db.Stores.CountAsync(s=>stopIds.Contains(s.Id)&&s.IsActive)==stopIds.Length,"Allocation contains an inactive store",409);
+            var point=await ResolveOrigin(db,config,allocation.DispatchPointId);
+            var stores=await ReadStops(db,stopIds,DispatchPointEndpoints.Enabled(config));
+            Api.Check(stores.Count==stopIds.Length,"Allocation contains an inactive store",409);
+            CheckCoverage(stores.Values,point,DispatchPointEndpoints.Enabled(config));
+            allocation.DispatchPointId=point?.Id;
+            allocation.DispatchOrigin=point?.Origin();
+            allocation.DispatchName=point?.Name;
+            allocation.DispatchLatitude=point?.Latitude;
+            allocation.DispatchLongitude=point?.Longitude;
             var totals=allocation.Stops.SelectMany(s=>s.Items).GroupBy(i=>i.ProductId).ToDictionary(g=>g.Key,g=>g.Sum(i=>i.Quantity));
             var ids=totals.Keys.OrderBy(x=>x).ToArray();
             // PostgreSQL row locks serialize competing assignments for the same SKUs.
@@ -98,29 +107,41 @@ public static class AllocationEndpoints
         var active = await db.FulfillmentEvents.AsNoTracking().Where(e=>allocationIds.Contains(e.AllocationId) && (e.Kind=="delivery" || e.Kind=="pickup"))
             .Select(e=>e.AllocationId).Distinct().ToListAsync();
         var activeIds = active.ToHashSet();
-        foreach(var row in rows){row.HasDeliveryActivity=activeIds.Contains(row.Id);row.ExecutiveName=names.GetValueOrDefault(row.DeliveryExecutiveId);row.TotalQuantity=quantities.GetValueOrDefault(row.Id);}
+        var draftPointIds=rows.Where(a=>a.Status==AllocationStatus.Draft && a.DispatchPointId.HasValue).Select(a=>a.DispatchPointId!.Value).Distinct().ToArray();
+        var draftPoints=draftPointIds.Length==0?new Dictionary<int,DispatchPoint>():
+            await db.DispatchPoints.AsNoTracking().Where(p=>draftPointIds.Contains(p.Id) && p.IsActive).ToDictionaryAsync(p=>p.Id);
+        foreach(var row in rows){
+            row.HasDeliveryActivity=activeIds.Contains(row.Id);row.ExecutiveName=names.GetValueOrDefault(row.DeliveryExecutiveId);row.TotalQuantity=quantities.GetValueOrDefault(row.Id);
+            if (row.DispatchPointId is { } pointId)
+                row.DispatchOrigin=row.Status==AllocationStatus.Draft?draftPoints.GetValueOrDefault(pointId)?.Origin():
+                    row.DispatchName is { } name && row.DispatchLatitude is { } lat && row.DispatchLongitude is { } lon
+                        ? new DispatchOrigin(pointId,name,lat,lon):null;
+        }
         var stops=rows.SelectMany(a=>a.Stops).ToArray();
         var ids=stops.Select(s=>s.StoreId).Distinct().ToArray();
         var stores=await db.Stores.AsNoTracking().Where(s=>ids.Contains(s.Id)).Select(s=>new{s.Id,s.Name,s.Latitude,s.Longitude,s.PhoneNumber}).ToDictionaryAsync(s=>s.Id);
         foreach(var stop in stops)if(stores.TryGetValue(stop.StoreId,out var store)){stop.StoreName=store.Name;stop.PhoneNumber=store.PhoneNumber;stop.Latitude=store.Latitude;stop.Longitude=store.Longitude;}
     }
-    private static async Task<DeliveryAllocation> Build(AllocationInput x,Guid actor,DistributionDb db,
+    private static async Task<DeliveryAllocation> Build(AllocationInput x,Guid actor,DistributionDb db,IConfiguration config,
         IReadOnlyDictionary<Guid,AllocationStop>? previousStops=null)
     {
         Api.Check(x.DeliveryDate>=DateOnly.FromDateTime(DateTime.UtcNow)&&x.Stops is {Count:>0}&&x.Stops.Select(s=>s.StoreId).Distinct().Count()==x.Stops.Count&&x.Stops.Select(s=>s.Sequence).Distinct().Count()==x.Stops.Count,"Invalid date or stops");
         var executive=await db.Users.FindAsync(x.DeliveryExecutiveId);
         var eligible=await (from ur in db.UserRoles join rp in db.RolePermissions on ur.RoleId equals rp.RoleId join p in db.Permissions on rp.PermissionId equals p.Id where ur.UserId==x.DeliveryExecutiveId&&p.Code==Permissions.AllocationsReadOwn select ur.UserId).AnyAsync();
         Api.Check(executive is {IsActive:true}&&eligible,"Invalid executive");
-        var allocation=new DeliveryAllocation{DeliveryExecutiveId=x.DeliveryExecutiveId,DeliveryDate=x.DeliveryDate,Notes=x.Notes,CreatedBy=actor};
+        var point=await ResolveOrigin(db,config,x.DispatchPointId);
+        var strict=DispatchPointEndpoints.Enabled(config);
+        var allocation=new DeliveryAllocation{DeliveryExecutiveId=x.DeliveryExecutiveId,DeliveryDate=x.DeliveryDate,Notes=x.Notes,CreatedBy=actor,
+            DispatchPointId=point?.Id,DispatchOrigin=point?.Origin()};
         var requestedStores=x.Stops.Select(stop=>stop.StoreId).ToArray();
-        var stores=await db.Stores.AsNoTracking().Include(store=>store.Cluster)
-            .Where(store=>requestedStores.Contains(store.Id) && store.IsActive).ToDictionaryAsync(store=>store.Id);
+        var stores=await ReadStops(db,requestedStores,strict);
+        CheckCoverage(stores.Values,point,strict);
         foreach(var stop in x.Stops){
             Api.Check(stop.Sequence>0&&stop.Items is {Count:>0}&&stop.Items.Select(i=>i.ProductId).Distinct().Count()==stop.Items.Count,"Invalid stop or duplicate product");
             Api.Check(stores.TryGetValue(stop.StoreId,out var store),"Store inactive or missing");
             var row=new AllocationStop{StoreId=stop.StoreId,Sequence=stop.Sequence};
             var previous=previousStops?.GetValueOrDefault(stop.StoreId);
-            if (previous?.SourceClusterId!=null)
+            if (previous?.SourceClusterId!=null && (!strict||previous.SourceClusterId==store!.ClusterId))
             {
                 row.SourceClusterId=previous.SourceClusterId;
                 row.SourceClusterName=previous.SourceClusterName;
@@ -143,5 +164,45 @@ public static class AllocationEndpoints
             allocation.Stops.Add(row);
         }
         return allocation;
+    }
+
+    private static async Task<DispatchPoint?> ResolveOrigin(DistributionDb db,IConfiguration config,int? id)
+    {
+        if (DispatchPointEndpoints.Enabled(config))
+        {
+            Api.Check(id.HasValue,"Choose a dispatch point for this allocation.",409,"dispatch_point_required");
+            return await DispatchPointEndpoints.LockActive(db,id!.Value);
+        }
+        Api.Check(!id.HasValue||id==DispatchPointEndpoints.LegacyId,
+            "Multiple dispatch points are not enabled yet.",409,"dispatch_setup_pending");
+        return await db.DispatchPoints.AsNoTracking().SingleOrDefaultAsync(p=>p.Id==DispatchPointEndpoints.LegacyId && p.IsActive);
+    }
+
+    private static async Task<Dictionary<Guid,Store>> ReadStops(DistributionDb db,Guid[] ids,bool strict)
+    {
+        var query=db.Stores.AsNoTracking().Where(s=>ids.Contains(s.Id));
+        if (strict)
+        {
+            var clusterIds=await query.Where(s=>s.ClusterId!=null).Select(s=>s.ClusterId!.Value).Distinct().ToArrayAsync();
+            await DispatchPointEndpoints.LockClusters(db,clusterIds);
+            await StoreClusterEndpoints.LockStores(db,ids);
+            Api.Check(!await query.AnyAsync(s=>s.ClusterId!=null && !clusterIds.Contains(s.ClusterId.Value)),
+                "A store changed clusters. Refresh and review the stops.",409,"cluster_membership_changed");
+        }
+        return await query.Include(s=>s.Cluster).Where(s=>s.IsActive).ToDictionaryAsync(s=>s.Id);
+    }
+
+    private static void CheckCoverage(IEnumerable<Store> stores,DispatchPoint? point,bool strict)
+    {
+        if (!strict) return;
+        var excluded=stores.Where(s=>s.ClusterId!=null && (s.Cluster is not {IsActive:true}||s.Cluster.DispatchPointId!=point!.Id))
+            .OrderBy(s=>s.Name).Take(4).Select(s=>s.Name).ToArray();
+        if (excluded.Length>0)
+        {
+            static string ShortName(string name)=>name.Length<=36?name:name[..35]+"…";
+            var names=string.Join(", ",excluded.Take(3).Select(ShortName))+(excluded.Length>3?" and others":"");
+            throw new ApiError(409,$"Review stops outside {ShortName(point!.Name)}: {names}. Move their clusters or remove the stops.",
+                null,"dispatch_coverage_changed");
+        }
     }
 }
