@@ -15,11 +15,32 @@ Base path: `/api/v1`. JSON uses camelCase. Protected routes take `Authorization:
 | My deliveries | `GET /me/allocations`, `GET /me/allocations/{id}` | `allocations.read_own`; filtered by current user |
 | Android diagnostics | `POST /diagnostics/events` | Anonymous, with a separate rate limit |
 
+## Entity photos
+
+Use `PUT /products/{id}/image`, `PUT /stores/{id}/image`, `PUT /users/{id}/image`, or `PUT /me/image` with a multipart `file` part. The response returns `imageId`. Matching `DELETE` routes remove the photo and return 204. Photo IDs on entity reads are nullable. Any authenticated caller can fetch an image by ID with `GET /images/{id}`. The response is private and immutable for that ID and supports ETag revalidation.
+
+Managers can update any entity photo. Delivery executives can update their own profile photo and photos for stores they created. Image writes enforce the corresponding `products.image.update`, `stores.image.update`, `stores.image.update_own`, `users.image.update`, and `profile.image.update_own` claims. The server decodes JPEG, PNG, or WebP, applies orientation, crops, strips metadata, and stores compressed WebP by default. Image configuration is under `Images`. The defaults are 192 px square, 10 KiB target, 20 KiB hard cap, 5 MiB upload, and 16 million source pixels.
+
+## Direct store deliveries
+
+- `GET /deliveries/catalog?storeId=&search=&page=` returns the active products a caller with `deliveries.create` can sell, including available stock, the default and suggested prices, and the allowed price band. Executive access to `/products` still requires `products.read`.
+- `POST /stores/{id}/deliveries` accepts `idempotencyKey`, `items` with `productId`, `quantity`, and optional `unitPrice`, and optional notes and GPS. It returns 201 and a delivery. Retrying with the same key and caller returns the original delivery ID. Short stock returns 409 with `shortfalls`; price outside the band returns 422 with allowed bounds. Configurable defaults are 20% discount and 10% markup relative to the SKU default. The `deliveries.price_unrestricted` claim removes that band. Direct sales never write standing prices.
+- `GET /deliveries` lists all deliveries for `deliveries.read`. `GET /me/store-deliveries` lists the caller’s deliveries for `deliveries.read_own` and accepts `storeId` and `recent=true`. Store history and detail at `GET /stores/{id}/deliveries` and `GET /deliveries/{id}` enforce the same all-or-own distinction.
+- `POST /deliveries/{id}/void` accepts a required `reason` and requires `deliveries.void`. Creation and void update central stock and audit history together. The existing assigned delivery and warehouse workflows keep their own routes and ledger events.
+
+## Enhanced reports
+
+Pass `view=report` on inventory, stock history and price history to get report metadata and paging. Inventory supports search and status filters. Product history adds chart points, summary values and actor/reference details. Supply an IANA `tz` for local stock closing periods and UTC `from` (inclusive) and `to` (exclusive) timestamps for the period. The legacy array responses remain available without the view parameter.
+
+`GET /reports/deliveries` returns paged rows and full-result totals, filtered by period, store, actor or status. `GET /reports/deliveries/options` returns the stores and actors that appear in recorded deliveries. CSV is available from `/reports/deliveries/export`; the product CSV endpoint returns labelled local and UTC columns when `tz` is supplied. The enhanced CSV files use UTF-8 with a BOM. All report routes require `reports.read`.
+
 `GET /health` reports that the process is running. `GET /health/ready` also checks database connectivity and returns 503 if the database is unavailable. Both are public. Swagger is available at `/swagger` in Development.
 
 API errors use `application/problem+json` with `status`, `title`, a stable `code`, and `requestId`. The request ID is also returned in `X-Request-ID`. Validation can include an `errors` object keyed by field name. Rate limits can include a `Retry-After` header.
 
 Diagnostics accepts a JSON array of 1 to 20 events, up to 32 KiB total. Each event contains `id` (UUID), `occurredAt` (UTC), `appVersion`, `operation`, `code`, and optional `status` and `requestId`. The server only accepts known operation and error codes. A 204 acknowledges the entire batch, including duplicate event IDs. The server deletes events after 30 days.
+
+`GET /users?deliveryEligible=true` lists active users with `allocations.read_own`, including managers and delivery executives. It can be combined with the existing `role` filter and paging. Allocation and cluster writes continue to use `deliveryExecutiveId` and `defaultExecutiveId`. Deploy the API update before the Android build that uses this filter.
 
 `GET /dispatch-point` returns 204 No Content until a manager sets it. `PUT /dispatch-point` takes `{ latitude, longitude }`. Allocation responses include the executive name, total quantity, and each stop's current store name, phone number, and coordinates; writes still use `storeId` and `sequence`.
 
@@ -47,7 +68,7 @@ Store responses include the optional store contact name `representativeName`. St
 ## Store clusters
 
 - `GET /store-clusters/options` returns paged active cluster names and IDs to store readers. Stores can be filtered with `clusterId` or `unclustered=true`.
-- Managers with `stores.update` list, create, rename, and archive clusters under `/store-clusters`. An optional default executive must be active and eligible. Archive requires an empty cluster. `GET /store-clusters/nearby` takes a reference latitude and longitude and an optional `radiusKm` (default 5). It ranks active, unclustered stores by straight-line distance.
+- Managers with `stores.update` list, create, rename, and archive clusters under `/store-clusters`. An optional default assignee must be active and have `allocations.read_own`. Archive requires an empty cluster. `GET /store-clusters/nearby` takes a reference latitude and longitude and an optional `radiusKm` (default 5). It ranks active, unclustered stores by straight-line distance.
 - Managers add or move a batch via `POST /store-clusters/{id}/members` and remove a batch via `POST /store-clusters/{id}/members/remove`. Each change includes `storeId` and the current `expectedClusterId` (null for Unclustered). A stale batch returns 409 and applies no membership changes.
 - A store create request can supply `cluster: {clusterId}`. Managers can change membership in an update with `cluster: {clusterId, expectedClusterId}`, where a null `clusterId` removes membership. Omit `cluster` to preserve the existing association.
-- `GET /store-clusters/{id}/allocation-stores` returns the active stores in a cluster and its currently eligible default executive. New imported allocation stops can supply `sourceClusterId`. The server validates the membership and saves a cluster name snapshot on each imported stop. Draft updates preserve previously saved snapshots. Membership changes and cluster renames do not rewrite allocation stops.
+- `GET /store-clusters/{id}/allocation-stores` returns the active stores in a cluster and its currently eligible default assignee. New imported allocation stops can supply `sourceClusterId`. The server validates the membership and saves a cluster name snapshot on each imported stop. Draft updates preserve previously saved snapshots. Membership changes and cluster renames do not rewrite allocation stops.

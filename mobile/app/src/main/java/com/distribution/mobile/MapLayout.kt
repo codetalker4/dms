@@ -29,18 +29,18 @@ import com.distribution.mobile.core.*
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable fun ListWithMapLayout(map: @Composable () -> Unit, list: @Composable () -> Unit) {
+@Composable fun ListWithMapLayout(map: (@Composable () -> Unit)?, list: @Composable () -> Unit) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val ime = WindowInsets.isImeVisible
     // Keep the list in the same composition slot as the keyboard opens, preserving field focus.
     BoxWithConstraints(Modifier.fillMaxSize().imePadding().padding(bottom = 12.dp)) {
         val listModifier = when {
-            ime -> Modifier.fillMaxSize()
+            ime || map == null -> Modifier.fillMaxSize()
             landscape -> Modifier.fillMaxHeight().width((maxWidth - 12.dp) * .45f)
             else -> Modifier.fillMaxWidth().height((maxHeight - 8.dp) * .55f)
         }
         Box(listModifier) { list() }
-        if (!ime) {
+        if (!ime && map != null) {
             val mapModifier = if (landscape) Modifier.fillMaxHeight().width((maxWidth - 12.dp) * .55f)
                 else Modifier.fillMaxWidth().height((maxHeight - 8.dp) * .45f)
             Box(mapModifier.align(Alignment.BottomEnd)) { map() }
@@ -49,15 +49,15 @@ import com.distribution.mobile.core.*
 }
 
 @Composable fun MapPanel(
-    title: String, stores: List<MapPin>, dispatch: DispatchLookup, loading: Boolean,
+    title: String, stores: List<MapPin>, origin: MapPin?, loading: Boolean,
     selected: String?, select: (String?) -> Unit, setDispatch: (() -> Unit)?,
-    retry: () -> Unit, dataError: String? = null, own: Boolean = false, route: Boolean = false
+    retry: () -> Unit, dataError: String? = null, own: Boolean = false, route: Boolean = false,
+    otherOrigins: List<MapPin> = emptyList()
 ) {
     var expanded by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(16.dp)
-    val origin = dispatch.point?.pin()
-    val pins = listOfNotNull(origin) + stores
-    val locationError = dispatch.failure?.message ?: dataError
+    val facilities = (listOfNotNull(origin) + otherOrigins).distinctBy { it.id }
+    val pins = facilities + stores
     val preview = @Composable { full: Boolean ->
         var fit by remember { mutableIntStateOf(0) }
         val dialogBottom = if (full) {
@@ -65,32 +65,32 @@ import com.distribution.mobile.core.*
             WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding().coerceAtLeast(48.dp)
         } else 0.dp
         Box(Modifier.fillMaxSize().padding(bottom = dialogBottom)) {
-            if (!full && (locationError != null || loading || dispatch.loading)) {
+            if (!full && (dataError != null || loading)) {
                 Box(Modifier.matchParentSize().clickable(role = Role.Button) { expanded = true }.semantics {
                     contentDescription = "$title. Double tap to expand"
                 })
             }
             when {
-                locationError != null -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                dataError != null -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Default.LocationOff, null)
                     Text("Couldn't load locations")
-                    Text(locationError, style = MaterialTheme.typography.bodySmall)
-                    if (dispatch.failure?.status != 403 && dataError != "You don't have access to this.")
+                    Text(dataError, style = MaterialTheme.typography.bodySmall)
+                    if (dataError != "You don't have access to this.")
                         OutlinedButton(onClick = retry) { Text("Retry") }
                 }
-                loading || dispatch.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 else -> {
                     EmbeddedMap(pins, Modifier.fillMaxSize(), interactive = full, route = route,
                         numbered = own && origin != null, selectedId = selected, onSelected = select,
                         fitRequest = fit, onExpand = if (full) null else ({ expanded = true }), previewDescription = title)
                     Column(Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 8.dp, end = 60.dp)) {
-                        if (origin == null) Surface(shape = MaterialTheme.shapes.small) {
+                        if (facilities.isEmpty()) Surface(shape = MaterialTheme.shapes.small) {
                             Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text("Dispatch Point not set", style = MaterialTheme.typography.labelMedium)
                                 if (setDispatch != null) TextButton(onClick = { expanded = false; setDispatch() }) { Text("Set") }
                             }
                         }
-                        if (stores.isEmpty()) Surface(shape = MaterialTheme.shapes.small) {
+                        if (stores.isEmpty() && facilities.isEmpty()) Surface(shape = MaterialTheme.shapes.small) {
                             Text("No locations to show", Modifier.padding(6.dp), style = MaterialTheme.typography.labelMedium)
                         }
                     }
@@ -103,8 +103,8 @@ import com.distribution.mobile.core.*
                             Card { Column(Modifier.padding(12.dp)) {
                                 Text(pin.label, style = MaterialTheme.typography.titleMedium)
                                 pin.phone?.let { Text(it) }
-                                if (origin != null && pin.id != origin.id) Text(distanceLabel(origin, pin))
-                                if (own && pin.id != "dispatch") TextButton(onClick = {
+                                if (origin != null && !pin.isFacility()) Text(distanceLabel(origin, pin))
+                                if (own) TextButton(onClick = {
                                     failed = !openMapIntent(context, DeliveryRoutes.destinationUrl(pin))
                                 }) { Text("Navigate") }
                                 if (failed) Text("Couldn't open directions on this phone.")
@@ -129,7 +129,7 @@ import com.distribution.mobile.core.*
 }
 
 fun distanceLabel(origin: MapPin, pin: MapPin) =
-    "%.1f km from Dispatch Point".format(DeliveryRoutes.distanceKm(origin, pin))
+    "%.1f km from %s".format(DeliveryRoutes.distanceKm(origin, pin), origin.label)
 
 @Composable fun rowBorder(selected: Boolean) = BorderStroke(if (selected) 2.dp else 1.dp,
     if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
@@ -184,11 +184,13 @@ fun regionError(error: Exception, operation: Operation, detail: Boolean = false)
     }
 }
 
-@Composable fun SummaryCard(selected: Boolean, open: () -> Unit, title: String, chip: String, content: @Composable ColumnScope.() -> Unit) {
+@Composable fun SummaryCard(selected: Boolean, open: () -> Unit, title: String, chip: String,
+    leading: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     OutlinedCard(onClick = open, modifier = Modifier.fillMaxWidth(), border = rowBorder(selected),
         shape = RoundedCornerShape(12.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                leading?.invoke()
                 Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.small) {
                     Text(chip, Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
@@ -201,7 +203,7 @@ fun regionError(error: Exception, operation: Operation, detail: Boolean = false)
 }
 
 @Composable fun StoreSummary(store: Store, origin: MapPin?, selected: Boolean, open: () -> Unit) {
-    SummaryCard(selected, open, store.name, store.sizeCategory) {
+    SummaryCard(selected, open, store.name, store.sizeCategory, leading = { EntityPhoto(store.imageId, PhotoKind.Store) }) {
         Text(store.clusterName ?: "Unclustered", style = MaterialTheme.typography.labelMedium)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(Icons.Default.Phone, "Phone", Modifier.size(16.dp))
@@ -220,7 +222,8 @@ fun regionError(error: Exception, operation: Operation, detail: Boolean = false)
             java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM uuuu")) }.getOrDefault(a.deliveryDate)
     }
     SummaryCard(selected, open, date, if (a.status == "Assigned" && a.readyForWarehouseAt != null) "Ready for warehouse" else a.status) {
-        if (!own) Text(a.executiveName ?: "Executive name unavailable")
+        if (!own) Text(a.executiveName ?: "Assignee name unavailable")
+        Text(origin?.let { "Pickup: ${it.label}" } ?: "No pickup location recorded")
         val clusters = a.stops.mapNotNull { it.sourceClusterName }.distinct()
         if (clusters.isNotEmpty()) Text(clusters.joinToString(), style = MaterialTheme.typography.labelMedium)
         val count = if (a.stops.size == 1) "1 store" else "${a.stops.size} stores"

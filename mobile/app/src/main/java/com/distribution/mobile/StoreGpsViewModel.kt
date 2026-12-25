@@ -15,15 +15,20 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-data class StoreGpsUiState(val capturing: Boolean = false, val accuracy: Float? = null, val fix: GpsFix? = null, val accepted: Boolean = false, val error: String? = null)
+data class StoreGpsUiState(val capturing: Boolean = false, val accuracy: Float? = null, val fix: GpsFix? = null, val error: String? = null)
 
-@HiltViewModel class StoreGpsViewModel @Inject constructor(private val gps: GpsCapture) : ViewModel() {
+@HiltViewModel class StoreGpsViewModel internal constructor(
+    private val checkLocation: suspend () -> LocationSettingsState,
+    private val captureFix: suspend ((Float) -> Unit) -> GpsFix?
+) : ViewModel() {
+    @Inject constructor(gps: GpsCapture) : this(gps::checkSettings, gps::capture)
+
     private val _state = MutableStateFlow(StoreGpsUiState())
     val state: StateFlow<StoreGpsUiState> = _state
     val settingsEvents = MutableSharedFlow<LocationSettingsState>(extraBufferCapacity = 1)
     fun checkSettings() {
         viewModelScope.launch {
-            when (val result = gps.checkSettings()) {
+            when (val result = checkLocation()) {
                 LocationSettingsState.Ready -> capture()
                 else -> settingsEvents.emit(result)
             }
@@ -32,11 +37,11 @@ data class StoreGpsUiState(val capturing: Boolean = false, val accuracy: Float? 
     fun capture() {
         if (_state.value.capturing) return
         viewModelScope.launch {
-            _state.update { it.copy(capturing = true, accuracy = null, error = null, accepted = false) }
+            _state.update { it.copy(capturing = true, accuracy = null, fix = null, error = null) }
             try {
-                val fix = gps.capture { accuracy -> _state.update { it.copy(accuracy = accuracy) } }
+                val fix = captureFix { accuracy -> _state.update { it.copy(accuracy = accuracy) } }
                 val message = if (fix == null) Diagnostics.message(Diagnostics.deviceFailure("gps_timeout", Operation.GPS)) else null
-                _state.update { it.copy(capturing = false, fix = fix, accepted = fix != null && fix.accuracy <= 25f, error = message) }
+                _state.update { it.copy(capturing = false, fix = fix, error = message) }
             } catch (failure: Exception) {
                 if (failure is kotlinx.coroutines.CancellationException) throw failure
                 val message = if (failure is SecurityException) "Allow precise location to capture a GPS fix."
@@ -45,5 +50,7 @@ data class StoreGpsUiState(val capturing: Boolean = false, val accuracy: Float? 
             }
         }
     }
-    fun useAnyway() { _state.update { it.copy(accepted = true) } }
+    fun consumeFix(fix: GpsFix) {
+        _state.update { if (it.fix === fix) it.copy(fix = null) else it }
+    }
 }

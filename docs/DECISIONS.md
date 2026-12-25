@@ -11,4 +11,8 @@
 
 9. Bundle Leaflet 1.9.4 and the MIT-licensed leaflet-rotate 0.2.4 plugin with the Android app. Public OpenStreetMap raster tiles are for development and light use. For production volume, configure a hosted or self-hosted provider with Gradle properties `mapTileUrl`, `mapAttribution`, and `mapContact`. The WebView identifies the app on requests, uses normal HTTP caching and requests only visible map tiles. [OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/)
 
-10. Home shows My Deliveries to users with `allocations.read_own` who lack `allocations.read`. Users with all-allocation access open Allocations. Both APIs enforce their original authorization policies. Support sharing and clearing are available through Profile → Support.
+10. Home shows My Deliveries to users with `allocations.read_own`, including managers. Managers open My Deliveries for their assigned routes and use Allocations for planning, corrections, and warehouse reconciliation. Support sharing and clearing are available through Profile → Support.
+
+11. Store compressed photos in PostgreSQL using SkiaSharp and the Linux no-dependencies native asset. Default output is 192 px lossy WebP with a 10 KiB target and 20 KiB cap. The Android app shows small themed placeholders and uses session-partitioned image cache keys. Managers can set photos for all stores and executives can set photos for stores they created.
+12. Direct deliveries deduct central stock. Assigned-route fulfillment retains its vehicle stock and warehouse handoff. Executive prices are restricted to the configured 20% discount and 10% markup by default. Managers can void with a reason. Deliveries record goods and amount without payment collection.
+13. Enhanced reports use the device timezone and the existing inventory threshold of 10 units by default. Compose Canvas renders timestamp-based step charts. The report view and enhanced CSV are opt-in to preserve older clients.

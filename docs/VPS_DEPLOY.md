@@ -64,6 +64,7 @@ Create `/etc/nginx/sites-available/distribution-api` and enable it. Keep port 50
 server {
     listen 80;
     server_name _;
+    client_max_body_size 6m;
     location / {
         proxy_pass http://127.0.0.1:5080;
         proxy_set_header Host $host;

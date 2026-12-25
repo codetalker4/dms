@@ -20,15 +20,18 @@ import kotlinx.coroutines.launch
 @Composable fun ClusterPicker(
     api: Api, close: () -> Unit, multiple: Boolean = false,
     shortcuts: List<String> = emptyList(), onShortcut: (String) -> Unit = {},
+    dispatchPointId: Int? = null, excludePointId: Int? = null,
+    title: String = if (multiple) "Load from clusters" else "Choose cluster",
+    selectionVerb: String = "Load", showDispatch: Boolean = false,
     onSelect: (List<ClusterOption>) -> Unit
 ) {
     var search by rememberSaveable { mutableStateOf("") }
     var page by rememberSaveable { mutableIntStateOf(1) }
     var retry by remember { mutableIntStateOf(0) }
-    val result = clusterPage(search, page, retry, initial = { api.clusterOptions(it, page) })
+    val result = clusterPage(search, page, retry, dispatchPointId, initial = { api.clusterOptions(it, page, dispatchPointId) })
     val selected = remember { mutableStateMapOf<String, ClusterOption>() }
     AlertDialog(
-        onDismissRequest = close, title = { Text(if (multiple) "Load from clusters" else "Choose cluster") },
+        onDismissRequest = close, title = { Text(title) },
         text = {
             Column {
                 shortcuts.forEach { label -> TextButton(onClick = { onShortcut(label) }) { Text(label) } }
@@ -42,9 +45,14 @@ import kotlinx.coroutines.launch
                                 fun toggle() {
                                     if (checked) selected.remove(cluster.id) else selected[cluster.id] = cluster
                                 }
-                                Row(Modifier.fillMaxWidth().clickable { toggle() }, verticalAlignment = Alignment.CenterVertically) {
-                                    Checkbox(checked, { toggle() })
-                                    Text(cluster.name)
+                                val enabled = excludePointId == null || cluster.dispatchPointId != excludePointId
+                                Row(Modifier.fillMaxWidth().clickable(enabled = enabled) { toggle() }, verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(checked, { toggle() }, enabled = enabled)
+                                    Column {
+                                        Text(cluster.name)
+                                        if (showDispatch) Text(cluster.dispatchPointName ?: "Unassigned",
+                                            style = MaterialTheme.typography.labelSmall)
+                                    }
                                 }
                             } else TextButton(onClick = { onSelect(listOf(cluster)) }) { Text(cluster.name) }
                         }
@@ -55,7 +63,7 @@ import kotlinx.coroutines.launch
         },
         confirmButton = {
             if (multiple) Button(enabled = selected.isNotEmpty(),
-                onClick = { onSelect(selected.values.sortedBy { it.name }) }) { Text("Load ${selected.size} selected") }
+                onClick = { onSelect(selected.values.sortedBy { it.name }) }) { Text("$selectionVerb ${selected.size} selected") }
             else TextButton(onClick = close) { Text("Close") }
         },
         dismissButton = if (multiple) ({ TextButton(onClick = close) { Text("Cancel") } }) else null
@@ -77,7 +85,8 @@ import kotlinx.coroutines.launch
                 items(data.items, key = { it.id }) { cluster ->
                     SummaryCard(false, { nav.navigate("store-cluster/${cluster.id}") }, cluster.name,
                         if (cluster.storeCount == 1) "1 store" else "${cluster.storeCount} stores") {
-                        Text(cluster.defaultExecutiveName ?: "No default executive")
+                        Text(cluster.defaultExecutiveName ?: "No default assignee")
+                        Text(cluster.dispatchOrigin?.name ?: "Dispatch point unassigned")
                     }
                 }
                 item { PageFooter(page, data) { page = it } }
@@ -90,7 +99,7 @@ import kotlinx.coroutines.launch
     var name by rememberSaveable { mutableStateOf("") }
     var preferred by rememberSaveable { mutableStateOf<String?>(null) }
     var initialized by rememberSaveable { mutableStateOf(id == null) }
-    var executives by remember { mutableStateOf<List<User>?>(null) }
+    var assignees by remember { mutableStateOf<List<User>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
@@ -103,12 +112,12 @@ import kotlinx.coroutines.launch
                 preferred = cluster.defaultExecutiveId
                 initialized = true
             }
-            executives = loadPages { api.users("DeliveryExecutive", page = it) }.filter { it.isActive }
+            assignees = loadPages { api.users(page = it, deliveryEligible = true) }.filter { it.isActive }
             error = null
         } catch (failure: Exception) { error = regionError(failure, Operation.STORES) }
     }
     Screen(if (id == null) "New cluster" else "Edit cluster", { nav.popBackStack() }) {
-        if (executives == null || !initialized) {
+        if (assignees == null || !initialized) {
             if (error == null) CircularProgressIndicator() else RegionNotice(error) { retry++ }
         } else {
             LazyColumn(Modifier.weight(1f).imePadding(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -116,17 +125,17 @@ import kotlinx.coroutines.launch
                     OutlinedTextField(name, { name = it }, label = { Text("Cluster name") },
                         enabled = !busy, singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
-                item { Text("Default executive", style = MaterialTheme.typography.titleMedium) }
-                item { ExecutiveChoice("No default executive", preferred == null, !busy) { preferred = null } }
-                if (preferred != null && executives.orEmpty().none { it.id == preferred })
-                    item { Text("The saved executive is unavailable. Select a new default or clear it.") }
-                items(executives.orEmpty(), key = { it.id }) { executive ->
-                    ExecutiveChoice(executive.fullName, preferred == executive.id, !busy) { preferred = executive.id }
+                item { Text("Default assignee", style = MaterialTheme.typography.titleMedium) }
+                item { AssigneeChoice("No default assignee", preferred == null, !busy) { preferred = null } }
+                if (preferred != null && assignees.orEmpty().none { it.id == preferred })
+                    item { Text("The saved assignee is unavailable. Select a new default or clear it.") }
+                items(assignees.orEmpty(), key = { it.id }) { assignee ->
+                    AssigneeChoice(assignee.fullName, preferred == assignee.id, !busy) { preferred = assignee.id }
                 }
                 item {
                     if (error != null) Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
                     Button(enabled = name.trim().length in 2..150 && !busy &&
-                        (preferred == null || executives.orEmpty().any { it.id == preferred }), onClick = {
+                        (preferred == null || assignees.orEmpty().any { it.id == preferred }), onClick = {
                         busy = true
                         error = null
                         scope.launch {
@@ -150,7 +159,7 @@ import kotlinx.coroutines.launch
     }
 }
 
-@Composable private fun ExecutiveChoice(name: String, selected: Boolean, enabled: Boolean, choose: () -> Unit) {
+@Composable private fun AssigneeChoice(name: String, selected: Boolean, enabled: Boolean, choose: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = choose), verticalAlignment = Alignment.CenterVertically) {
         RadioButton(selected, choose, enabled = enabled)
         Text(name)
@@ -167,7 +176,6 @@ import kotlinx.coroutines.launch
     var clusterError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val result = clusterPage("", page, retry, initial = { api.stores(page = page, clusterId = id) })
-    val dispatch = dispatchLookup(api, retry)
     var selectedPin by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(id, retry) {
         try { cluster = api.storeCluster(id); clusterError = null }
@@ -179,11 +187,14 @@ import kotlinx.coroutines.launch
             if (clusterError == null) CircularProgressIndicator() else RegionNotice(clusterError) { retry++ }
         } else {
             ListWithMapLayout(map = {
-                MapPanel("Cluster map", result.data?.items.orEmpty().map { it.pin() }, dispatch,
+                MapPanel("Cluster map", result.data?.items.orEmpty().map { it.pin() }, details.dispatchOrigin?.pin(),
                     result.data == null, selectedPin, { selectedPin = it }, null, { retry++ }, dataError = result.error)
             }) {
                 LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item { Text("Default executive · ${details.defaultExecutiveName ?: "None"}") }
+                    item {
+                        Text("Default assignee · ${details.defaultExecutiveName ?: "None"}")
+                        Text("Dispatch point · ${details.dispatchOrigin?.name ?: "Unassigned"}")
+                    }
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = { nav.navigate("store-cluster/$id/edit") }) { Text("Edit") }
@@ -199,7 +210,7 @@ import kotlinx.coroutines.launch
                     }
                     result.data?.let { data ->
                         items(data.items, key = { it.id }) { store ->
-                            StoreSummary(store, dispatch.point?.pin(), selectedPin == store.id) {
+                            StoreSummary(store, details.dispatchOrigin?.pin(), selectedPin == store.id) {
                                 selectedPin = store.id
                                 nav.navigate("store/${store.id}")
                             }

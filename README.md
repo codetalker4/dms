@@ -38,6 +38,10 @@ Open `mobile/` in Android Studio. Debug uses `BuildConfig.API_BASE_URL`. Overrid
 
 Cleartext is allowed in debug only. Release requires HTTPS.
 
+## Photos, direct deliveries and reports
+
+Run the existing database migration and seed command before updating the Android app. Refresh sessions to pick up the new permissions. Photo and price-band defaults are under `Images` and `Deliveries` in the API configuration. The demo seed adds sample photos and direct deliveries. [API contracts](docs/API.md)
+
 ## Tests
 
 Set `TEST_DB_CONNECTION` to a server connection without a database name, for example `Host=localhost;Port=5432;Username=distribution_app;Password=YOUR_PASSWORD`. You can instead set `ConnectionStrings:Test` in API user-secrets. The role needs `CREATEDB`, granted by setup. Run `./scripts/test.sh` or `.\scripts\test.ps1`. Each integration run creates a unique database and drops it afterward. Unit tests alone: `dotnet test backend/Distribution.UnitTests`.

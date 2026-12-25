@@ -14,7 +14,8 @@ public sealed class DiagnosticsTests(ApiFixture fixture)
     [Fact]
     public async Task Authentication_rejection_has_a_safe_problem_and_matching_request_reference()
     {
-        using var response = await fixture.Anonymous.PostAsJsonAsync("/api/v1/auth/login",
+        using var client = fixture.CreateClient();
+        using var response = await client.PostAsJsonAsync("/api/v1/auth/login",
             new {userName = "missing_test_account", password = "example-invalid-password"});
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);

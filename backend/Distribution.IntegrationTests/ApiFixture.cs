@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Distribution.Api;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
@@ -25,7 +26,14 @@ public sealed class ApiFixture : IAsyncLifetime
     public HttpClient Executive { get; private set; } = null!;
     public HttpClient Anonymous { get; private set; } = null!;
     public Guid ExecutiveId { get; private set; }
-    public HttpClient CreateClient() => _app!.CreateClient();
+    private int _testClientNumber;
+    public HttpClient CreateClient()
+    {
+        var client = _app!.CreateClient();
+        var number = Interlocked.Increment(ref _testClientNumber);
+        client.DefaultRequestHeaders.Add("X-Integration-Test-IP", $"192.0.2.{number}");
+        return client;
+    }
     public IServiceProvider Services => _app!.Services;
 
     public async Task InitializeAsync()
@@ -85,7 +93,11 @@ public sealed class ApiFixture : IAsyncLifetime
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.UseEnvironment("Development");
-            builder.ConfigureServices(services => services.AddDataProtection().UseEphemeralDataProtectionProvider());
+            builder.ConfigureServices(services =>
+            {
+                services.AddDataProtection().UseEphemeralDataProtectionProvider();
+                services.AddSingleton<IStartupFilter, TestClientAddress>();
+            });
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["ConnectionStrings:Distribution"] = connectionString,
@@ -96,5 +108,19 @@ public sealed class ApiFixture : IAsyncLifetime
                 ["SEED_MANAGER_PASSWORD"] = "ManagerPass123!"
             }));
         }
+    }
+
+    private sealed class TestClientAddress : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use(async (context, continuation) =>
+            {
+                if (System.Net.IPAddress.TryParse(context.Request.Headers["X-Integration-Test-IP"], out var address))
+                    context.Connection.RemoteIpAddress = address;
+                await continuation();
+            });
+            next(app);
+        };
     }
 }

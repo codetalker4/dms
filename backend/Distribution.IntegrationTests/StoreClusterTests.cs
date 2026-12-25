@@ -83,6 +83,46 @@ public sealed class StoreClusterTests(ApiFixture fixture)
     }
 
     [Fact]
+    public async Task Managers_are_eligible_cluster_defaults_and_inactive_assignees_are_excluded()
+    {
+        var name = $"manager_{Guid.NewGuid():N}";
+        using var created = await fixture.Manager.PostAsJsonAsync("/api/v1/users",new
+        {
+            fullName="Cluster manager",userName=name,phoneNumber="+919876543211",
+            password="ManagerPass123!",role="Manager"
+        });
+        created.EnsureSuccessStatusCode();
+        var managerId = (await ApiFixture.Json(created))["id"]!.GetValue<Guid>();
+        var cluster = await Cluster("Manager delivery area",managerId);
+        var suggested = await View(fixture.Manager,Import(cluster));
+        Assert.Equal(managerId,suggested["defaultExecutiveId"]!.GetValue<Guid>());
+
+        const string eligible = "/api/v1/users?deliveryEligible=true";
+        var users = await View(fixture.Manager,eligible+"&pageSize=100");
+        Assert.Contains(users["items"]!.AsArray(),row=>row!["id"]!.GetValue<Guid>()==managerId);
+        Assert.Contains(users["items"]!.AsArray(),row=>row!["id"]!.GetValue<Guid>()==fixture.ExecutiveId);
+        var managers = await View(fixture.Manager,eligible+"&role=Manager&pageSize=1");
+        var first = Assert.Single(managers["items"]!.AsArray());
+        Assert.Contains(first!["roles"]!.AsArray(),role=>role!.ToString()=="Manager");
+        Assert.True(managers["totalCount"]!.GetValue<int>()>=2);
+        var next = await View(fixture.Manager,eligible+"&role=Manager&pageSize=1&page=2");
+        Assert.NotEqual(first["id"]!.GetValue<Guid>(),Assert.Single(next["items"]!.AsArray())!["id"]!.GetValue<Guid>());
+        using var forbidden = await fixture.Executive.GetAsync(eligible);
+        Assert.Equal(HttpStatusCode.Forbidden,forbidden.StatusCode);
+
+        using var disabled = await fixture.Manager.PatchAsJsonAsync($"/api/v1/users/{managerId}/status",new {isActive=false});
+        disabled.EnsureSuccessStatusCode();
+        var active = await View(fixture.Manager,eligible+"&role=Manager&pageSize=1");
+        Assert.Equal(managers["totalCount"]!.GetValue<int>()-1,active["totalCount"]!.GetValue<int>());
+        var unfiltered = await View(fixture.Manager,"/api/v1/users?role=Manager&pageSize=100");
+        Assert.Contains(unfiltered["items"]!.AsArray(),row=>row!["id"]!.GetValue<Guid>()==managerId);
+        Assert.Null((await View(fixture.Manager,Import(cluster)))["defaultExecutiveId"]);
+        using var rejected = await fixture.Manager.PutAsJsonAsync($"/api/v1/store-clusters/{cluster}",
+            new {name="Manager delivery area",defaultExecutiveId=managerId});
+        Assert.Equal(HttpStatusCode.BadRequest,rejected.StatusCode);
+    }
+
+    [Fact]
     public async Task Allocation_snapshots_keep_the_reviewed_cluster_labels_after_moves_renames_and_default_changes()
     {
         var north = await Cluster("North",fixture.ExecutiveId);

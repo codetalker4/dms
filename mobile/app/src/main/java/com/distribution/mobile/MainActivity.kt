@@ -113,13 +113,28 @@ private val darkScheme = darkColorScheme(primary = androidx.compose.ui.graphics.
 
 @Composable fun SignedInNavigation(api: Api, user: User, nav: NavHostController, signingOut: Boolean,
     signOutError: String?, logout: () -> Unit) {
+    val photoSession = rememberSaveable(user.id) { java.util.UUID.randomUUID().toString() }
+    var profileImage by rememberSaveable(user.id, user.imageId) { mutableStateOf(user.imageId) }
+    CompositionLocalProvider(LocalPhotoCacheKey provides photoSession) {
     NavHost(nav, startDestination = "home") {
-        composable("home") { HomeScreen(api, user, nav, signingOut, signOutError, logout) }
-        composable("profile") {
+        composable("home") { HomeScreen(api, user.copy(imageId = profileImage), nav, signingOut, signOutError, logout) }
+        composable("profile") { entry ->
+            val changed by entry.savedStateHandle.getStateFlow<String?>("photo-result", null).collectAsStateWithLifecycle()
+            LaunchedEffect(changed) { changed?.let { profileImage = it.ifEmpty { null } } }
             Screen("Profile", { nav.popBackStack() }) {
+                EntityPhoto(profileImage, PhotoKind.Profile, 96.dp)
                 Text(user.fullName, style = MaterialTheme.typography.headlineSmall)
+                if (user.can("profile.image.update_own")) OutlinedButton(onClick = {
+                    nav.navigate("photo/profile/self/${profileImage ?: "none"}")
+                }) { Text("Edit photo") }
                 OutlinedButton(onClick = { nav.navigate("support") }) { Text("Support") }
             }
+        }
+        composable("photo/{kind}/{id}/{image}") { entry ->
+            val kind = entry.arguments?.getString("kind")?.let { name -> PhotoKind.entries.find { it.name.equals(name, true) } }
+            val id = entry.arguments?.getString("id")
+            val current = entry.arguments?.getString("image")?.takeUnless { it == "none" }
+            if (kind != null && id != null) PhotoEditor(api, nav, kind, id, current)
         }
         composable("support") { Screen("Support", { nav.popBackStack() }) { DiagnosticsActions() } }
         composable("stores") { StoresScreen(api, user, nav) }
@@ -135,37 +150,64 @@ private val darkScheme = darkColorScheme(primary = androidx.compose.ui.graphics.
             StoreClusterMembers(api, nav, entry.arguments?.getString("id").orEmpty(),
                 remove = entry.arguments?.getString("action") == "remove")
         }
-        composable("dispatch-point") { DispatchPointEditor(api, nav) }
-        composable("store/new") { StoreForm(api, nav, null) }
+        composable("dispatch-point") { DispatchNetworkScreen(api, nav) }
+        composable("dispatch-point/{id}") { entry ->
+            DispatchNetworkScreen(api, nav, entry.arguments?.getString("id")?.toIntOrNull())
+        }
+        composable("dispatch-editor/{mode}") { entry ->
+            FacilityEditor(api, nav, entry.arguments?.getString("mode").orEmpty())
+        }
+        composable("dispatch-legacy") { DispatchPointEditor(api, nav) }
+        composable("store/new") { StoreForm(api, nav, null, user = user) }
         composable("store/{id}") { entry -> StoreDetail(api, user, nav, entry.arguments?.getString("id") ?: "") }
-        composable("store/{id}/edit") { entry -> StoreForm(api, nav, entry.arguments?.getString("id")) }
+        composable("store/{id}/edit") { entry -> StoreForm(api, nav, entry.arguments?.getString("id"), user = user) }
         composable("products") { ProductsScreen(api, user, nav) }
-        composable("product/new") { ProductForm(api, nav, null) }
+        composable("product/new") { ProductForm(api, nav, null, canEditPhoto = user.can("products.image.update")) }
         composable("product/{id}") { entry -> ProductDetail(api, user, nav, entry.arguments?.getString("id") ?: "") }
-        composable("product/{id}/edit") { entry -> ProductForm(api, nav, entry.arguments?.getString("id")) }
+        composable("product/{id}/edit") { entry -> ProductForm(api, nav, entry.arguments?.getString("id"), canEditPhoto = user.can("products.image.update")) }
         composable("reports") { ReportsScreen(api, nav) }
+        composable("report/inventory") { InventoryReports(api, nav) }
+        composable("report/products") { InventoryReports(api, nav, choose = true) }
+        composable("report/deliveries") { DeliveriesReportScreen(api, nav) }
         composable("report/{id}") { entry -> ReportDetail(api, entry.arguments?.getString("id") ?: "", nav) }
         composable("allocations") { AllocationList(api, user, false, nav) }
         composable("my-allocations") { AllocationList(api, user, true, nav) }
-        composable("allocation/new") { AllocationWizard(api, nav) }
+        composable("direct/stores") { DirectStorePicker(api, nav) }
+        composable("direct/new/{storeId}") { entry ->
+            RecordDirectDelivery(api, user, nav, entry.arguments?.getString("storeId").orEmpty())
+        }
+        composable("direct/detail/{id}") { entry ->
+            DirectDeliveryDetail(api, user, nav, entry.arguments?.getString("id").orEmpty())
+        }
+        composable("direct/saved/{id}") { entry ->
+            DirectDeliveryDetail(api, user, nav, entry.arguments?.getString("id").orEmpty(), saved = true)
+        }
+        composable("allocation/new") { AllocationWizard(api, nav, manageDispatch = user.can("allocations.update")) }
         composable("allocation/{id}/edit") { entry -> AllocationWizard(api, nav, entry.arguments?.getString("id")) }
-        composable("allocation/{id}") { entry -> AllocationDetail(api, user, nav, entry.arguments?.getString("id") ?: "") }
-        composable("allocation/{id}/fulfillment") { entry ->
-            FulfillmentScreen(api, user, nav, entry.arguments?.getString("id").orEmpty())
+        for (own in listOf(false, true)) {
+            val detail = allocationDetailRoute("{id}", own)
+            composable(detail) { entry ->
+                AllocationDetail(api, user, nav, entry.arguments?.getString("id").orEmpty(), own)
+            }
+            composable("$detail/fulfillment") { entry ->
+                FulfillmentScreen(api, user, nav, entry.arguments?.getString("id").orEmpty(), own)
+            }
+            composable("$detail/fulfillment/{stopId}/delivery") { entry ->
+                FulfillmentScreen(api, user, nav, entry.arguments?.getString("id").orEmpty(), own,
+                    FulfillmentPage.Delivery, entry.arguments?.getString("stopId"))
+            }
         }
         composable("allocation/{id}/fulfillment/receipt") { entry ->
-            FulfillmentScreen(api, user, nav, entry.arguments?.getString("id").orEmpty(), FulfillmentPage.Receipt)
+            FulfillmentScreen(api, user, nav, entry.arguments?.getString("id").orEmpty(),
+                own = false, page = FulfillmentPage.Receipt)
         }
-        composable("allocation/{id}/fulfillment/{stopId}/delivery") { entry ->
-            FulfillmentScreen(api, user, nav, entry.arguments?.getString("id").orEmpty(), FulfillmentPage.Delivery,
-                entry.arguments?.getString("stopId"))
+        composable("my-allocations/{id}/fulfillment/{stopId}/returns") { entry ->
+            FulfillmentScreen(api, user, nav, entry.arguments?.getString("id").orEmpty(),
+                own = true, page = FulfillmentPage.Returns, stopId = entry.arguments?.getString("stopId"))
         }
-        composable("allocation/{id}/fulfillment/{stopId}/returns") { entry ->
-            FulfillmentScreen(api, user, nav, entry.arguments?.getString("id").orEmpty(), FulfillmentPage.Returns,
-                entry.arguments?.getString("stopId"))
-        }
-        composable("users") { UsersScreen(api, nav) }
-        composable("user/new") { UserForm(api, nav) }
+        composable("users") { UsersScreen(api, nav, user) }
+        composable("user/new") { UserForm(api, nav, user) }
+    }
     }
 }
 
@@ -202,17 +244,20 @@ private data class HomeTile(val permission: String, val label: String, val route
         HomeTile("reports.read", "Reports", "reports", Icons.Default.Assessment),
         HomeTile("allocations.read", "Allocations", "allocations", Icons.Default.Assignment),
         HomeTile("allocations.read_own", "My Deliveries", "my-allocations", Icons.Default.LocalShipping),
-        HomeTile("allocations.update", "Dispatch Point", "dispatch-point", Icons.Default.Warehouse),
+        HomeTile("deliveries.create", "New delivery", "direct/stores", Icons.Default.Add),
+        HomeTile("allocations.update", "Factory and Dispatch Points", "dispatch-point", Icons.Default.Warehouse),
         HomeTile("users.read", "Users", "users", Icons.Default.Group)
-    ).filter { user.can(it.permission) && !(it.route == "my-allocations" && user.can("allocations.read")) }
-    val point = if (user.can("allocations.update")) dispatchLookup(api, 0) else null
+    ).filter { user.can(it.permission) && (it.route != "direct/stores" || !user.can("allocations.read")) }
     Screen("Home", actions = {
         IconButton(onClick = { nav.navigate("profile") }) { Icon(Icons.Default.AccountCircle, "Profile") }
     }) {
         LazyVerticalGrid(GridCells.Fixed(2), verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
             item(span = { GridItemSpan(maxLineSpan) }) { Column {
-                Text("Hello, ${user.fullName}", style = MaterialTheme.typography.headlineSmall)
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    EntityPhoto(user.imageId, PhotoKind.User)
+                    Text("Hello, ${user.fullName}", style = MaterialTheme.typography.headlineSmall)
+                }
                 user.roles.filterNot { it.equals(user.fullName, ignoreCase = true) }.takeIf { it.isNotEmpty() }?.let {
                     Text(it.joinToString(), style = MaterialTheme.typography.labelMedium)
                 }
@@ -223,12 +268,6 @@ private data class HomeTile(val permission: String, val label: String, val route
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Icon(tile.icon, null)
                         Text(tile.label, style = MaterialTheme.typography.titleMedium)
-                        if (tile.route == "dispatch-point" && point != null) Text(when {
-                            point.loading -> "Checking…"
-                            point.failure != null -> "Status unavailable"
-                            point.point != null -> "Set"
-                            else -> "Not set"
-                        }, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }

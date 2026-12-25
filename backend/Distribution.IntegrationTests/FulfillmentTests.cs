@@ -148,6 +148,62 @@ public sealed class FulfillmentTests(ApiFixture fixture)
     }
 
     [Fact]
+    public async Task Manager_can_complete_an_assigned_delivery_and_own_routes_enforce_ownership()
+    {
+        var profile = await View(fixture.Manager,"/api/v1/auth/me");
+        var managerId = profile["id"]!.GetValue<Guid>();
+        var product = await TestData.Product(fixture,20,40);
+        var store = await TestData.Store(fixture);
+        using var created = await fixture.Manager.PostAsJsonAsync("/api/v1/allocations",new
+        {
+            deliveryExecutiveId=managerId,deliveryDate=DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1)),
+            stops=new[] { new {storeId=store,sequence=1,items=new[] { new {productId=product,quantity=3} }} }
+        });
+        Assert.Equal(HttpStatusCode.Created,created.StatusCode);
+        var id = (await ApiFixture.Json(created))["id"]!.GetValue<Guid>();
+        var otherId = await TestData.Allocation(fixture,product,(await TestData.Store(fixture),3,null,false));
+        await Assign(id);
+        await Assign(otherId);
+
+        var ownList = await View(fixture.Manager,"/api/v1/me/allocations");
+        Assert.Contains(ownList["items"]!.AsArray(),row=>row!["id"]!.GetValue<Guid>()==id);
+        Assert.DoesNotContain(ownList["items"]!.AsArray(),row=>row!["id"]!.GetValue<Guid>()==otherId);
+        Assert.Equal(managerId,(await View(fixture.Manager,$"/api/v1/me/allocations/{id}"))["deliveryExecutiveId"]!.GetValue<Guid>());
+        using var otherDetail = await fixture.Manager.GetAsync($"/api/v1/me/allocations/{otherId}");
+        using var otherFulfillment = await fixture.Manager.GetAsync(Driver(otherId));
+        using var otherCatalog = await fixture.Manager.GetAsync($"/api/v1/me/allocations/{otherId}/return-catalog");
+        Assert.Equal(HttpStatusCode.NotFound,otherDetail.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound,otherFulfillment.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound,otherCatalog.StatusCode);
+        var otherStop = StopAt(await View(fixture.Executive,Driver(otherId)),0);
+        using var otherWrite = await fixture.Manager.PutAsJsonAsync(
+            $"{Driver(otherId)}/stops/{otherStop}/delivery",Delivery(0,null,(product,3,40)));
+        Assert.Equal(HttpStatusCode.NotFound,otherWrite.StatusCode);
+
+        var path = Driver(id);
+        var stop = StopAt(await View(fixture.Manager,path),0);
+        using var delivery = await fixture.Manager.PutAsJsonAsync($"{path}/stops/{stop}/delivery",Delivery(0,null,(product,3,40)));
+        Assert.Equal(HttpStatusCode.NoContent,delivery.StatusCode);
+        using var pickup = await fixture.Manager.PostAsJsonAsync($"{path}/stops/{stop}/returns",new
+        {
+            requestId=Guid.NewGuid(),revision=1,items=new[] { new {productId=product,quantity=1,condition="Sellable"} }
+        });
+        Assert.Equal(HttpStatusCode.NoContent,pickup.StatusCode);
+        using var ready = await fixture.Manager.PostAsJsonAsync($"{path}/ready",new {requestId=Guid.NewGuid(),revision=2});
+        Assert.Equal(HttpStatusCode.NoContent,ready.StatusCode);
+
+        var warehouse = await View(fixture.Manager,Manager(id));
+        var expected = Assert.Single(warehouse["receipt"]!.AsArray());
+        var receipt = new FulfillmentEndpoints.ReceiptInput(Guid.NewGuid(),3,null,
+            [new(expected!["key"]!.ToString(),1,0,0)]);
+        using var closed = await fixture.Manager.PostAsJsonAsync($"{Manager(id)}/receipt",receipt);
+        Assert.Equal(HttpStatusCode.NoContent,closed.StatusCode);
+        var completed = await View(fixture.Manager,"/api/v1/me/allocations?includeCompleted=true");
+        Assert.Contains(completed["items"]!.AsArray(),row=>row!["id"]!.GetValue<Guid>()==id &&
+            row["status"]!.ToString()=="Completed");
+    }
+
+    [Fact]
     public async Task Existing_assigned_allocation_requires_manager_enable_without_reserving_twice()
     {
         var product = await TestData.Product(fixture,10,40);

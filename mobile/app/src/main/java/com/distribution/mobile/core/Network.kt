@@ -119,16 +119,15 @@ private val Context.authStore by preferencesDataStore("auth")
     private fun retrofit(client: OkHttpClient): Retrofit = Retrofit.Builder().baseUrl(BuildConfig.API_BASE_URL).client(client)
         .addConverterFactory(json.asConverterFactory("application/json".toMediaType())).build()
     @Provides @Singleton fun refreshApi(): RefreshApi = retrofit(client().build()).create(RefreshApi::class.java)
-    @Provides @Singleton fun api(tokens: TokenStore, authenticator: SessionAuthenticator): Api {
-        val client = client().addInterceptor { chain ->
+    @Provides @Singleton fun authenticatedClient(tokens: TokenStore, authenticator: SessionAuthenticator): OkHttpClient =
+        client().addInterceptor { chain ->
             val operation = Operation.from(chain.request())
             val token = if (operation == Operation.SIGN_IN || operation == Operation.CONNECTION) null
                 else runBlocking { tokens.access() }
             val request = chain.request().newBuilder().apply { if (token != null) header("Authorization", "Bearer $token") }.build()
             chain.proceed(request)
         }.authenticator(authenticator).build()
-        return retrofit(client).create(Api::class.java)
-    }
+    @Provides @Singleton fun api(client: OkHttpClient): Api = retrofit(client).create(Api::class.java)
 
     private class RequestProgress { var writeStarted = false }
 

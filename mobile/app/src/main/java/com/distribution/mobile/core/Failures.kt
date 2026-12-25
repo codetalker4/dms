@@ -31,14 +31,15 @@ enum class Operation {
                 "/auth/" in path -> SESSION
                 "/pricing-preview" in path -> PRICING
                 "/stock-adjustments" in path -> STOCK
+                path.endsWith("/export") -> EXPORT
+                "/reports/" in path -> REPORTS
                 "/me/allocations" in path -> DELIVERIES
+                "/deliveries" in path || "/me/store-deliveries" in path -> DELIVERIES
                 "/allocations" in path -> ALLOCATIONS
                 "/dispatch-point" in path -> DISPATCH_POINT
                 "/stores" in path -> STORES
                 "/products" in path && "/reports/" !in path -> PRODUCTS
                 "/users" in path -> USERS
-                path.endsWith("/export") -> EXPORT
-                "/reports/" in path -> REPORTS
                 "/health" in path -> CONNECTION
                 else -> APPLICATION
             }

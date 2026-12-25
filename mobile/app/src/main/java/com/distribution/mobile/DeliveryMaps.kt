@@ -52,7 +52,9 @@ object DeliveryRoutes {
 }
 
 fun AllocationStop.pin(): MapPin? = if (latitude != null && longitude != null) MapPin(storeId, storeName ?: storeId, latitude, longitude, phoneNumber) else null
-fun DispatchPoint.pin() = MapPin("dispatch", name, latitude, longitude)
+fun DispatchPoint.pin() = MapPin("dispatch:$id:$latitude:$longitude", name, latitude, longitude)
+fun DispatchPointInput.factoryPin() = MapPin("factory", "Factory", latitude, longitude)
+fun MapPin.isFacility() = id == "factory" || id == "dispatch" || id.startsWith("dispatch:")
 fun Store.pin() = MapPin(id, name, latitude, longitude, phoneNumber)
 
 @Composable fun DispatchPointEditor(api: Api, nav: NavHostController) {

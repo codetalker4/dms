@@ -38,10 +38,18 @@ public sealed class MigrationAndAuthorizationTests(ApiFixture fixture)
             $"GET /api/v1/reports/products/{id}/price-history", $"GET /api/v1/reports/products/{id}/export?type=quantity&format=csv",
             "POST /api/v1/allocations", "GET /api/v1/allocations", $"GET /api/v1/allocations/{id}",
             $"PUT /api/v1/allocations/{id}", $"POST /api/v1/allocations/{id}/assign", $"POST /api/v1/allocations/{id}/cancel",
+            $"PUT /api/v1/products/{id}/image", $"DELETE /api/v1/products/{id}/image",
+            $"PUT /api/v1/users/{id}/image", $"DELETE /api/v1/users/{id}/image",
+            "GET /api/v1/deliveries", $"POST /api/v1/deliveries/{id}/void",
+            "GET /api/v1/reports/deliveries", "GET /api/v1/reports/deliveries/options", "GET /api/v1/reports/deliveries/export",
             $"GET /api/v1/allocations/pricing-preview?storeId={id}&productId={id}"
         ];
         foreach (var route in managerOnly) yield return [route, true];
         foreach (var route in new[] { "POST /api/v1/stores", "GET /api/v1/stores", $"GET /api/v1/stores/{id}",
+            $"PUT /api/v1/stores/{id}/image", $"DELETE /api/v1/stores/{id}/image", "PUT /api/v1/me/image",
+            "DELETE /api/v1/me/image", $"GET /api/v1/images/{id}", $"GET /api/v1/deliveries/catalog?storeId={id}",
+            $"POST /api/v1/stores/{id}/deliveries", $"GET /api/v1/stores/{id}/deliveries",
+            "GET /api/v1/me/store-deliveries", $"GET /api/v1/deliveries/{id}",
             "GET /api/v1/me/allocations", $"GET /api/v1/me/allocations/{id}", "GET /api/v1/auth/me", "POST /api/v1/auth/logout" })
             yield return [route, false];
     }

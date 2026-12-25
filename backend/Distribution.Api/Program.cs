@@ -36,6 +36,7 @@ public partial class Program
             }};
         });
         b.Services.AddAuthorization(o=>{foreach(var p in Permissions.All) o.AddPolicy(p,x=>x.RequireClaim("permission",p));});
+        b.Services.AddSingleton<IImageProcessor, ImageProcessor>();
         b.Services.AddRateLimiter(ApiDiagnostics.ConfigureLimits);
         b.Services.AddHostedService<DiagnosticRetention>();
         b.Logging.ClearProviders();
@@ -79,6 +80,8 @@ public partial class Program
         }
         AuthEndpoints.Map(app,issuer,audience,key);
         StoreEndpoints.Map(app); StoreClusterEndpoints.Map(app); DispatchPointEndpoints.Map(app); ProductEndpoints.Map(app); ReportEndpoints.Map(app); AllocationEndpoints.Map(app);
+        ImageEndpoints.Map(app);
+        StoreDeliveryEndpoints.Map(app);
         if(migrateAndExit) return;
         await app.RunAsync();
     }
@@ -214,12 +217,13 @@ public static class AuthEndpoints
             }
             return Results.Created($"/api/v1/users/{u.Id}",new{u.Id});
         }).RequireAuthorization(Permissions.UsersCreate);
-        group.MapGet("/",async(string? role,UserManager<AppUser> users,DistributionDb db,int page=1,int pageSize=20)=>{
-            var q=db.Users.AsNoTracking();if(!string.IsNullOrWhiteSpace(role)) {var ids=await users.GetUsersInRoleAsync(role);var userIds=ids.Select(u=>u.Id).ToArray();q=q.Where(u=>userIds.Contains(u.Id));}
-            var (p,s)=Api.Paging(page,pageSize);var count=await q.CountAsync();var rows=await q.OrderBy(u=>u.UserName).Skip((p-1)*s).Take(s).Select(u=>new{u.Id,u.UserName,u.FullName,u.PhoneNumber,u.IsActive}).ToListAsync();
+        group.MapGet("/",async(string? role,UserManager<AppUser> users,DistributionDb db,int page=1,int pageSize=20,bool deliveryEligible=false)=>{
+            var q=deliveryEligible ? db.DeliveryAssignees() : db.Users.AsNoTracking();
+            if(!string.IsNullOrWhiteSpace(role)) {var ids=await users.GetUsersInRoleAsync(role);var userIds=ids.Select(u=>u.Id).ToArray();q=q.Where(u=>userIds.Contains(u.Id));}
+            var (p,s)=Api.Paging(page,pageSize);var count=await q.CountAsync();var rows=await q.OrderBy(u=>u.UserName).Skip((p-1)*s).Take(s).Select(u=>new{u.Id,u.UserName,u.FullName,u.PhoneNumber,u.IsActive,u.ImageId}).ToListAsync();
             var pageIds=rows.Select(u=>u.Id).ToArray();
             var assigned=await (from ur in db.UserRoles join r in db.Roles on ur.RoleId equals r.Id where pageIds.Contains(ur.UserId) select new {ur.UserId,r.Name}).ToListAsync();
-            var items=rows.Select(u=>new{u.Id,u.UserName,u.FullName,u.PhoneNumber,u.IsActive,Roles=assigned.Where(r=>r.UserId==u.Id).Select(r=>r.Name).ToArray()}).ToList();
+            var items=rows.Select(u=>new{u.Id,u.UserName,u.FullName,u.PhoneNumber,u.IsActive,u.ImageId,Roles=assigned.Where(r=>r.UserId==u.Id).Select(r=>r.Name).ToArray()}).ToList();
             return Results.Ok(Api.Page(items,p,s,count));
         }).RequireAuthorization(Permissions.UsersRead);
         group.MapPatch("/{id:guid}/status",async(Guid id,StatusRequest x,DistributionDb db)=>{
@@ -244,7 +248,7 @@ public static class AuthEndpoints
         var roles=await users.GetRolesAsync(user);
         var roleIds=await db.Roles.Where(r=>roles.Contains(r.Name!)).Select(r=>r.Id).ToArrayAsync();
         var permissions=await db.RolePermissions.Where(r=>roleIds.Contains(r.RoleId)).Select(r=>r.Permission.Code).Distinct().ToArrayAsync();
-        return new{id=user.Id,user.FullName,roles,permissions};
+        return new{id=user.Id,user.FullName,user.ImageId,roles,permissions};
     }
     private static async Task<(object response,Guid tokenId)> Issue(AppUser user,UserManager<AppUser> users,DistributionDb db,string issuer,string audience,string key,HttpContext ctx,Guid? family=null)
     {

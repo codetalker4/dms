@@ -119,16 +119,20 @@ public static class AllocationEndpoints
         }
         var stops=rows.SelectMany(a=>a.Stops).ToArray();
         var ids=stops.Select(s=>s.StoreId).Distinct().ToArray();
-        var stores=await db.Stores.AsNoTracking().Where(s=>ids.Contains(s.Id)).Select(s=>new{s.Id,s.Name,s.Latitude,s.Longitude,s.PhoneNumber}).ToDictionaryAsync(s=>s.Id);
-        foreach(var stop in stops)if(stores.TryGetValue(stop.StoreId,out var store)){stop.StoreName=store.Name;stop.PhoneNumber=store.PhoneNumber;stop.Latitude=store.Latitude;stop.Longitude=store.Longitude;}
+        var stores=await db.Stores.AsNoTracking().Where(s=>ids.Contains(s.Id)).Select(s=>new{s.Id,s.Name,s.Latitude,s.Longitude,s.PhoneNumber,s.ImageId}).ToDictionaryAsync(s=>s.Id);
+        foreach(var stop in stops)if(stores.TryGetValue(stop.StoreId,out var store)){stop.StoreName=store.Name;stop.PhoneNumber=store.PhoneNumber;stop.Latitude=store.Latitude;stop.Longitude=store.Longitude;stop.ImageId=store.ImageId;}
+        var items = stops.SelectMany(stop => stop.Items).ToArray();
+        var productIds = items.Select(item => item.ProductId).Distinct().ToArray();
+        var photos = await db.Products.AsNoTracking().Where(p => productIds.Contains(p.Id))
+            .ToDictionaryAsync(p => p.Id, p => p.ImageId);
+        foreach (var item in items) item.ImageId = photos.GetValueOrDefault(item.ProductId);
     }
     private static async Task<DeliveryAllocation> Build(AllocationInput x,Guid actor,DistributionDb db,IConfiguration config,
         IReadOnlyDictionary<Guid,AllocationStop>? previousStops=null)
     {
         Api.Check(x.DeliveryDate>=DateOnly.FromDateTime(DateTime.UtcNow)&&x.Stops is {Count:>0}&&x.Stops.Select(s=>s.StoreId).Distinct().Count()==x.Stops.Count&&x.Stops.Select(s=>s.Sequence).Distinct().Count()==x.Stops.Count,"Invalid date or stops");
-        var executive=await db.Users.FindAsync(x.DeliveryExecutiveId);
-        var eligible=await (from ur in db.UserRoles join rp in db.RolePermissions on ur.RoleId equals rp.RoleId join p in db.Permissions on rp.PermissionId equals p.Id where ur.UserId==x.DeliveryExecutiveId&&p.Code==Permissions.AllocationsReadOwn select ur.UserId).AnyAsync();
-        Api.Check(executive is {IsActive:true}&&eligible,"Invalid executive");
+        Api.Check(await db.DeliveryAssignees().AnyAsync(user=>user.Id==x.DeliveryExecutiveId),
+            "Choose an active delivery assignee.");
         var point=await ResolveOrigin(db,config,x.DispatchPointId);
         var strict=DispatchPointEndpoints.Enabled(config);
         var allocation=new DeliveryAllocation{DeliveryExecutiveId=x.DeliveryExecutiveId,DeliveryDate=x.DeliveryDate,Notes=x.Notes,CreatedBy=actor,

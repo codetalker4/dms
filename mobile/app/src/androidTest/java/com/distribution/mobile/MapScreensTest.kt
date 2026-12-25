@@ -12,24 +12,40 @@ import java.lang.reflect.Proxy
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
-import retrofit2.Response
 
 class MapScreensTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
     private lateinit var restore: StateRestorationTester
     private lateinit var nav: NavHostController
     private val store = Store("s", "Market Street Store", "Small", "Market Street", "00000 00000", 12.97, 77.59)
-    private fun start(manager: Boolean = true, missingEndpoint: Boolean = false) {
-        val permissions = if (manager) listOf("allocations.read", "allocations.read_own", "allocations.update", "stores.read") else listOf("allocations.read_own")
+    private val north = DispatchPoint(2, "North Depot", 12.90, 77.60)
+    private val south = DispatchPoint(3, "South Depot", 13.06, 77.60)
+    private val first = AllocationStop(storeId = "s1", storeName = "Market Street Store", sequence = 1,
+        items = emptyList(), latitude = 12.93, longitude = 77.60)
+    private val second = first.copy(storeId = "s2", storeName = "River Store", sequence = 2, latitude = 13.03)
+    private val routes = listOf(north, south).map { origin ->
+        Allocation(origin.id.toString(), "test", "2026-12-22", "Assigned", stops = listOf(first, second),
+            dispatchPointId = origin.id, dispatchOrigin = origin)
+    }
+    private fun start(manager: Boolean = true, hasRoutes: Boolean = false) {
+        val deliveryPermissions = listOf("allocations.read_own", "deliveries.record_own")
+        val permissions = if (manager) deliveryPermissions + listOf("allocations.read", "allocations.update", "stores.read")
+            else deliveryPermissions
         val api = Proxy.newProxyInstance(Api::class.java.classLoader, arrayOf(Api::class.java)) { proxy, method, args ->
             when (method.name) {
                 "equals" -> proxy === args?.firstOrNull()
                 "hashCode" -> System.identityHashCode(proxy)
                 "toString" -> "Map test API"
-                "dispatchPoint" -> if (missingEndpoint) throw HttpFailure(404, Operation.DISPATCH_POINT, null, null, null)
-                    else Response.success<DispatchPoint>(204, null)
                 "stores" -> Page(listOf(store), totalCount = 1)
-                "allocations", "myAllocations" -> Page<Allocation>()
+                "allocations", "myAllocations" -> Page(if (hasRoutes) routes else emptyList())
+                "allocation", "myAllocation" -> routes.first { it.id == args?.firstOrNull() }
+                "myFulfillment" -> Fulfillment(0, true, "Assigned",
+                    stops = listOf(FulfillmentStop("s1", "Market Street Store", false, emptyList())),
+                    receipt = emptyList(), activity = emptyList())
+                "fulfillment" -> Fulfillment(3, true, "Assigned", readyForWarehouseAt = "2026-12-22T10:00:00Z",
+                    stops = listOf(FulfillmentStop("s1", "Market Street Store", true, emptyList())),
+                    receipt = emptyList(), activity = emptyList())
+                "returnCatalog" -> Page<ReturnCatalogItem>()
                 else -> error(method.name)
             }
         } as Api
@@ -46,8 +62,7 @@ class MapScreensTest {
 
     @Test fun listsOpenFromHomeAndBackReturnsDirectly() {
         start()
-        ui.onNodeWithText("My Deliveries").assertDoesNotExist()
-        for ((label, path) in listOf("Stores" to "stores", "Allocations" to "allocations")) {
+        for ((label, path) in listOf("Stores" to "stores", "Allocations" to "allocations", "My Deliveries" to "my-allocations")) {
             ui.onNodeWithText(label).performClick()
             ui.onNodeWithTag("map-preview").assertIsDisplayed()
             route(path)
@@ -57,6 +72,36 @@ class MapScreensTest {
             back()
             ui.onNodeWithText("Home").assertIsDisplayed()
         }
+    }
+
+    @Test fun managerCanOpenTheSameAssignmentForDeliveryAndWarehouseWork() {
+        start(hasRoutes = true)
+        ui.onNodeWithText("My Deliveries").performClick()
+        ui.onNodeWithText("Pickup: North Depot").performScrollTo().performClick()
+        route("my-allocations/{id}")
+        ui.onNodeWithText("Navigate to pickup").assertExists()
+        ui.onNodeWithText("Delivery and returns").performScrollTo().performClick()
+        ui.onNodeWithText("Mark ready for warehouse").assertIsNotEnabled()
+        ui.onNodeWithText("Record delivery").performScrollTo().performClick()
+        route("my-allocations/{id}/fulfillment/{stopId}/delivery")
+        ui.onNodeWithText("Confirm delivery").assertExists()
+        back()
+        ui.onNodeWithText("Record return").performScrollTo().performClick()
+        route("my-allocations/{id}/fulfillment/{stopId}/returns")
+        ui.onNodeWithText("Record return pickup").assertExists()
+        back()
+        back()
+        back()
+        back()
+
+        ui.onNodeWithText("Allocations").performClick()
+        ui.onNodeWithText("Pickup: North Depot").performScrollTo().performClick()
+        route("allocation/{id}")
+        ui.onNodeWithText("Delivery and warehouse").performScrollTo().performClick()
+        ui.onNodeWithText("Reconcile warehouse receipt").assertExists()
+        ui.onNodeWithText("Correct delivery").performScrollTo().performClick()
+        route("allocation/{id}/fulfillment/{stopId}/delivery")
+        ui.onNodeWithText("Save correction").assertExists()
     }
 
     @Test fun bothExpandActionsDismissToSameListAndFilters() {
@@ -78,11 +123,11 @@ class MapScreensTest {
         ui.onNodeWithText("Set").assertIsDisplayed()
     }
 
-    @Test fun mapFailureLeavesStoreListVisible() {
-        start(missingEndpoint = true)
+    @Test fun storesWithoutADispatchPointStillShowTheirMapAndList() {
+        start()
         ui.onNodeWithText("Stores").performClick()
         ui.onNodeWithText("Market Street Store").assertIsDisplayed()
-        ui.onNode(hasText("Couldn't load locations") and hasAnyAncestor(hasTestTag("map-preview"))).assertIsDisplayed()
+        ui.onNodeWithText("Dispatch Point not set").assertIsDisplayed()
         ui.onNodeWithText("This item is no longer available.").assertDoesNotExist()
     }
 
@@ -99,5 +144,21 @@ class MapScreensTest {
         assertTrue(card.bottom < screen.bottom)
         back()
         ui.onNodeWithText("Home").assertIsDisplayed()
+    }
+
+    @Test fun eachDeliveryUsesItsOwnPickupLocationAndStopOrder() {
+        start(manager = false, hasRoutes = true)
+        ui.onNodeWithText("My Deliveries").performClick()
+        for ((origin, closest) in listOf(north to first, south to second)) {
+            ui.onNodeWithText("Pickup: ${origin.name}").performScrollTo().performClick()
+            ui.onNodeWithText("Suggested order by distance from ${origin.name}").assertExists()
+            ui.onNodeWithText("Open in Google Maps").assertExists()
+            ui.onNodeWithText("1. ${closest.storeName} ·", substring = true).assertExists()
+            val ordered = DeliveryRoutes.ordered(origin.pin(), listOf(first.pin()!!, second.pin()!!))
+            val url = DeliveryRoutes.url(DeliveryRoutes.legs(origin.pin(), ordered, 4).single())
+            assertEquals(origin.latitude, url.getQueryParameter("origin")!!.substringBefore(",").toDouble(), 1e-9)
+            assertEquals(closest.latitude, url.getQueryParameter("waypoints")!!.substringBefore(",").toDouble())
+            back()
+        }
     }
 }

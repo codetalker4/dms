@@ -15,9 +15,30 @@ public class DistributionDb(DbContextOptions<DistributionDb> options):IdentityDb
     public DbSet<StoreCluster> StoreClusters=>Set<StoreCluster>();
     public DbSet<DispatchPoint> DispatchPoints=>Set<DispatchPoint>();
     public DbSet<FactoryLocation> FactoryLocations=>Set<FactoryLocation>();
+    public DbSet<ImageBlob> Images=>Set<ImageBlob>();
+    public DbSet<StoreDelivery> StoreDeliveries=>Set<StoreDelivery>();
+    public DbSet<StoreDeliveryItem> StoreDeliveryItems=>Set<StoreDeliveryItem>();
+
+    internal IQueryable<AppUser> DeliveryAssignees()
+    {
+        var eligibleUserIds =
+            from membership in UserRoles
+            join grant in RolePermissions on membership.RoleId equals grant.RoleId
+            where grant.Permission.Code == Distribution.Api.Permissions.AllocationsReadOwn
+            select membership.UserId;
+        return Users.AsNoTracking().Where(user => user.IsActive && eligibleUserIds.Contains(user.Id));
+    }
+
     protected override void OnModelCreating(ModelBuilder b)
     {
         base.OnModelCreating(b);
+        b.Entity<ImageBlob>().ToTable("images");
+        b.Entity<StoreDelivery>().ToTable("store_deliveries").Property(x => x.Status).HasConversion<string>();
+        b.Entity<StoreDelivery>().HasMany(x => x.Items).WithOne().HasForeignKey(x => x.DeliveryId);
+        b.Entity<StoreDeliveryItem>().ToTable("store_delivery_items");
+        b.Entity<AppUser>().HasOne<ImageBlob>().WithMany().HasForeignKey(x=>x.ImageId).OnDelete(DeleteBehavior.SetNull);
+        b.Entity<Store>().HasOne<ImageBlob>().WithMany().HasForeignKey(x=>x.ImageId).OnDelete(DeleteBehavior.SetNull);
+        b.Entity<Product>().HasOne<ImageBlob>().WithMany().HasForeignKey(x=>x.ImageId).OnDelete(DeleteBehavior.SetNull);
         b.Entity<AppUser>().ToTable("users"); b.Entity<AppRole>().ToTable("roles");
         b.Entity<Microsoft.AspNetCore.Identity.IdentityUserRole<Guid>>().ToTable("user_roles");
         b.Entity<Microsoft.AspNetCore.Identity.IdentityUserClaim<Guid>>().ToTable("user_claims");

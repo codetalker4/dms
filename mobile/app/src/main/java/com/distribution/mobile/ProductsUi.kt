@@ -21,7 +21,7 @@ import kotlinx.coroutines.launch
         if (user.can("products.create")) Button(onClick = { nav.navigate("product/new") }) { Text("Add product") }
         ErrorNotice(error) { reload++ }; if (data == null && error == null) CircularProgressIndicator()
         if (data?.items?.isEmpty() == true) Text("No products found")
-        data?.let { result -> LazyColumn(Modifier.weight(1f)) { items(result.items) { p -> ListItem(headlineContent = { Text("${p.sku} · ${p.name}") }, supportingContent = { Text("${p.quantityOnHand} ${p.unitOfMeasure} · ₹${p.defaultPrice}") }, modifier = Modifier.clickable { nav.navigate("product/${p.id}") }) } }; Row { if (page > 1) TextButton(onClick = { page-- }) { Text("Previous") }; if (page * result.pageSize < result.totalCount) TextButton(onClick = { page++ }) { Text("Next") } } }
+        data?.let { result -> LazyColumn(Modifier.weight(1f)) { items(result.items) { p -> ListItem(leadingContent = { EntityPhoto(p.imageId, PhotoKind.Product) }, headlineContent = { Text("${p.sku} · ${p.name}") }, supportingContent = { Text("${p.quantityOnHand} ${p.unitOfMeasure} · ₹${p.defaultPrice}") }, modifier = Modifier.clickable { nav.navigate("product/${p.id}") }) } }; Row { if (page > 1) TextButton(onClick = { page-- }) { Text("Previous") }; if (page * result.pageSize < result.totalCount) TextButton(onClick = { page++ }) { Text("Next") } } }
     }
 }
 
@@ -33,7 +33,7 @@ import kotlinx.coroutines.launch
     LaunchedEffect(id, reload) { try { product = api.product(id); error = null; unconfirmed = false } catch (e: Exception) { error = readable(e, Operation.PRODUCTS) } }
     Screen("Product", { nav.popBackStack() }) {
         ErrorNotice(error) { reload++ }; if (product == null && error == null) CircularProgressIndicator()
-        product?.let { p -> Text(p.sku, style = MaterialTheme.typography.titleLarge); Text(p.name); Text("Stock: ${p.quantityOnHand} ${p.unitOfMeasure}"); Text("Default price: ₹${p.defaultPrice}"); p.description?.let { Text(it) }
+        product?.let { p -> EntityPhoto(p.imageId, PhotoKind.Product, 96.dp); Text(p.sku, style = MaterialTheme.typography.titleLarge); Text(p.name); Text("Stock: ${p.quantityOnHand} ${p.unitOfMeasure}"); Text("Default price: ₹${p.defaultPrice}"); p.description?.let { Text(it) }
             if (user.can("products.update")) { Button(onClick = { nav.navigate("product/$id/edit") }) { Text("Edit product") }; OutlinedButton(enabled = !busy && !unconfirmed, onClick = { stockError = null; adjust = true }) { Text("Adjust stock") }; TextButton(enabled = !busy && !unconfirmed, onClick = { confirm = true }) { Text(if (p.isActive) "Deactivate" else "Activate") } }
         }
     }
@@ -74,13 +74,16 @@ import kotlinx.coroutines.launch
         }, dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancel") } })
 }
 
-@Composable fun ProductForm(api: Api, nav: NavHostController, id: String?) {
+@Composable fun ProductForm(api: Api, nav: NavHostController, id: String?, canEditPhoto: Boolean = false) {
+    var photo by remember { mutableStateOf(PhotoEdit()) }
+    var imageId by rememberSaveable { mutableStateOf<String?>(null) }
+    var savedId by rememberSaveable { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope(); var sku by rememberSaveable { mutableStateOf("") }; var name by rememberSaveable { mutableStateOf("") }; var description by rememberSaveable { mutableStateOf("") }; var unit by rememberSaveable { mutableStateOf("pcs") }; var quantity by rememberSaveable { mutableStateOf("0") }; var price by rememberSaveable { mutableStateOf("") }; var busy by remember { mutableStateOf(false) }; var error by remember { mutableStateOf<String?>(null) }
     var loaded by remember(id) { mutableStateOf(id == null) }
     var reload by remember { mutableIntStateOf(0) }
     var unconfirmed by remember { mutableStateOf(false) }
     var fields by remember { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
-    LaunchedEffect(id, reload) { if (id != null) try { val p = api.product(id); sku = p.sku; name = p.name; description = p.description.orEmpty(); unit = p.unitOfMeasure; quantity = p.quantityOnHand.toString(); price = p.defaultPrice; loaded = true; error = null } catch (e: Exception) { error = readable(e, Operation.PRODUCTS) } }
+    LaunchedEffect(id, reload) { if (id != null) try { val p = api.product(id); imageId = p.imageId; sku = p.sku; name = p.name; description = p.description.orEmpty(); unit = p.unitOfMeasure; quantity = p.quantityOnHand.toString(); price = p.defaultPrice; loaded = true; error = null } catch (e: Exception) { error = readable(e, Operation.PRODUCTS) } }
     val priceValid = price.toBigDecimalOrNull()?.let { it.signum() > 0 && it.scale() <= 2 } == true
     Screen(if (id == null) "Add Product" else "Edit Product", { nav.popBackStack() }) {
         if (!loaded) {
@@ -88,6 +91,7 @@ import kotlinx.coroutines.launch
             if (error == null) CircularProgressIndicator()
             return@Screen
         }
+        if (canEditPhoto) ImagePickerField(imageId, PhotoKind.Product, photo, { photo = it }, !busy)
         ValidatedField(sku, { sku = it.uppercase(); fields -= "sku" }, "SKU", fields["sku"]?.firstOrNull(), enabled = id == null)
         ValidatedField(name, { name = it; fields -= "name" }, "Name", fields["name"]?.firstOrNull())
         ValidatedField(description, { description = it; fields -= "description" }, "Description", fields["description"]?.firstOrNull())
@@ -97,20 +101,24 @@ import kotlinx.coroutines.launch
         ValidatedField(price, { price = it; fields -= priceKey }, "Default price (₹)", fields[priceKey]?.firstOrNull())
         ErrorNotice(error)
         if (unconfirmed) TextButton(onClick = { nav.popBackStack() }) { Text("Back to check products") }
-        Button(enabled = !busy && !unconfirmed && (id != null || Regex("[A-Z0-9_-]{3,50}").matches(sku)) && name.isNotBlank() && unit.isNotBlank() && priceValid && (id != null || quantity.toIntOrNull()?.let { it >= 0 } == true), onClick = {
+        Button(enabled = !busy && !unconfirmed && (savedId != null || (id != null || Regex("[A-Z0-9_-]{3,50}").matches(sku)) && name.isNotBlank() && unit.isNotBlank() && priceValid && (id != null || quantity.toIntOrNull()?.let { it >= 0 } == true)), onClick = {
             scope.launch {
                 busy = true
                 try {
-                    if (id == null) api.createProduct(ProductInput(sku, name.trim(), description.ifBlank { null }, unit.trim(), quantity.toInt(), price))
-                    else api.updateProduct(id, ProductUpdate(name.trim(), description.ifBlank { null }, unit.trim(), price))
+                    if (savedId == null) {
+                        savedId = if (id == null) api.createProduct(ProductInput(sku, name.trim(), description.ifBlank { null }, unit.trim(), quantity.toInt(), price)).id
+                        else api.updateProduct(id, ProductUpdate(name.trim(), description.ifBlank { null }, unit.trim(), price)).id
+                    }
+                    if (photo.changed) photo.save(api, PhotoKind.Product, savedId)
                     nav.popBackStack()
                 } catch (failure: Exception) {
                     val mapped = Diagnostics.failure(failure, Operation.PRODUCTS)
                     fields = mapped.problem?.errors.orEmpty()
                     unconfirmed = mapped.code == "write_unconfirmed"
-                    error = Diagnostics.message(mapped)
+                    if (savedId != null) { unconfirmed = false; error = "Product saved. Couldn’t update the photo." }
+                    else error = Diagnostics.message(mapped)
                 } finally { busy = false }
             }
-        }) { Text("Save") }
+        }) { Text(if (savedId == null) "Save" else "Retry photo") }
     }
 }

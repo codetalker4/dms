@@ -10,12 +10,23 @@ public static class Permissions
     public const string AllocationsCreate="allocations.create", AllocationsRead="allocations.read", AllocationsUpdate="allocations.update", AllocationsReadOwn="allocations.read_own";
     public const string DeliveriesRecordOwn="deliveries.record_own";
     public const string UsersCreate="users.create", UsersRead="users.read", UsersUpdate="users.update";
-    public static readonly string[] All=[StoresCreate,StoresRead,StoresUpdate,ProductsCreate,ProductsRead,ProductsUpdate,ReportsRead,AllocationsCreate,AllocationsRead,AllocationsUpdate,AllocationsReadOwn,DeliveriesRecordOwn,UsersCreate,UsersRead,UsersUpdate];
-    public static readonly string[] Executive=[StoresCreate,StoresRead,AllocationsReadOwn,DeliveriesRecordOwn];
+    public const string ProductsImageUpdate="products.image.update", StoresImageUpdate="stores.image.update",
+        StoresImageUpdateOwn="stores.image.update_own", UsersImageUpdate="users.image.update",
+        ProfileImageUpdateOwn="profile.image.update_own";
+    public const string DeliveriesCreate="deliveries.create", DeliveriesOverridePrice="deliveries.override_price",
+        DeliveriesPriceUnrestricted="deliveries.price_unrestricted", DeliveriesRead="deliveries.read",
+        DeliveriesReadOwn="deliveries.read_own", DeliveriesVoid="deliveries.void";
+    public static readonly string[] All=[StoresCreate,StoresRead,StoresUpdate,ProductsCreate,ProductsRead,ProductsUpdate,ReportsRead,
+        AllocationsCreate,AllocationsRead,AllocationsUpdate,AllocationsReadOwn,DeliveriesRecordOwn,UsersCreate,UsersRead,UsersUpdate,
+        ProductsImageUpdate,StoresImageUpdate,StoresImageUpdateOwn,UsersImageUpdate,ProfileImageUpdateOwn,
+        DeliveriesCreate,DeliveriesOverridePrice,DeliveriesPriceUnrestricted,DeliveriesRead,DeliveriesReadOwn,DeliveriesVoid];
+    public static readonly string[] Executive=[StoresCreate,StoresRead,AllocationsReadOwn,DeliveriesRecordOwn,
+        StoresImageUpdateOwn,ProfileImageUpdateOwn,DeliveriesCreate,DeliveriesOverridePrice,DeliveriesReadOwn];
 }
 
 public class AppUser:IdentityUser<Guid>
 {
+    public Guid? ImageId {get;set;}
     public string FullName {get;set;}="";
     public bool IsActive {get;set;}=true;
     public DateTime CreatedAt {get;set;}=DateTime.UtcNow;
@@ -48,6 +59,7 @@ public class StoreCluster:Audited
 }
 public class Store:Audited
 {
+    public Guid? ImageId {get;set;}
     public Guid? ClusterId {get;set;}
     [System.Text.Json.Serialization.JsonIgnore] public StoreCluster? Cluster {get;set;}
     [System.ComponentModel.DataAnnotations.Schema.NotMapped] public string? ClusterName => Cluster?.Name;
@@ -82,6 +94,7 @@ public class DispatchPoint
 }
 public class Product:Audited
 {
+    public Guid? ImageId {get;set;}
     public string Sku {get;private set;}="";
     public Product() { }
     public Product(string sku) {Sku=sku.ToUpperInvariant();}
@@ -90,7 +103,7 @@ public class Product:Audited
     public decimal DefaultPrice {get;set;} public bool IsActive {get;set;}=true;
     public uint RowVersion {get;set;}
 }
-public enum StockChangeType {Initial,Adjustment,Allocation,AllocationReversal,Return,Damage,Receipt}
+public enum StockChangeType {Initial,Adjustment,Allocation,AllocationReversal,Return,Damage,Receipt,FieldDelivery,FieldDeliveryReversal}
 public class ProductStockHistory
 {
     public Guid Id {get;set;}=Guid.CreateVersion7(); public Guid ProductId {get;set;}
@@ -134,6 +147,7 @@ public class DeliveryAllocation:Audited
 }
 public class AllocationStop
 {
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped] public Guid? ImageId {get;set;}
     public Guid Id {get;set;}=Guid.CreateVersion7(); public Guid AllocationId {get;set;}
     public Guid StoreId {get;set;} public int Sequence {get;set;}
     public Guid? SourceClusterId {get;set;}
@@ -146,6 +160,7 @@ public class AllocationStop
 }
 public class AllocationItem
 {
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped] public Guid? ImageId {get;set;}
     public Guid Id {get;set;}=Guid.CreateVersion7(); public Guid StopId {get;set;}
     public Guid ProductId {get;set;} public int Quantity {get;set;}
     public decimal DefaultPriceSnapshot {get;set;} public decimal UnitPrice {get;set;}

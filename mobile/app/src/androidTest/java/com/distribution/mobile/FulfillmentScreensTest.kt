@@ -43,7 +43,8 @@ class FulfillmentScreensTest {
         } as Api
         ui.setContent {
             MaterialTheme {
-                FulfillmentScreen(api, User("u", permissions = role), rememberNavController(), "allocation", page, stop.stopId)
+                FulfillmentScreen(api, User("u", permissions = role), rememberNavController(), "allocation",
+                    own = page != FulfillmentPage.Receipt, page = page, stopId = stop.stopId)
             }
         }
     }

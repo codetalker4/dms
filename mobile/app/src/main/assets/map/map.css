@@ -4,3 +4,4 @@ html, body { margin: 0; background: #e8eaed; }
   color: white; font: bold 14px sans-serif; border: 2px solid white; box-shadow: 0 1px 4px #333; }
 .pin.dispatch { background: #654521; font-size: 18px; }
 .pin.selected { outline: 3px solid #122b68; background: #325db1; }
+.pin.editable { box-sizing: border-box; font-size: 26px; }

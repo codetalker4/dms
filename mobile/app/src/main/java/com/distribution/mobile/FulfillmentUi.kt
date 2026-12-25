@@ -32,24 +32,24 @@ private val fulfillmentJson = Json { ignoreUnknownKeys = true }
 private val conditions = listOf("Sellable", "Damaged", "Expired")
 
 @Composable fun FulfillmentScreen(
-    api: Api, user: User, nav: NavHostController, id: String,
+    api: Api, user: User, nav: NavHostController, id: String, own: Boolean,
     page: FulfillmentPage = FulfillmentPage.Overview, stopId: String? = null
 ) {
-    val manager = user.can("allocations.update")
-    val driver = user.can("deliveries.record_own") && !manager
+    val manager = !own && user.can("allocations.update")
+    val driver = own && user.can("deliveries.record_own")
     var work by remember(id) { mutableStateOf<Fulfillment?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableIntStateOf(0) }
     LaunchedEffect(id, reload) {
         loadError = null
         try {
-            work = if (manager) api.fulfillment(id) else api.myFulfillment(id)
+            work = if (own) api.myFulfillment(id) else api.fulfillment(id)
         } catch (failure: Exception) {
-            loadError = regionError(failure, Operation.ALLOCATIONS, detail = true)
+            loadError = regionError(failure, if (own) Operation.DELIVERIES else Operation.ALLOCATIONS, detail = true)
         }
     }
     val title = when (page) {
-        FulfillmentPage.Overview -> if (manager) "Delivery and warehouse" else "Delivery and returns"
+        FulfillmentPage.Overview -> if (own) "Delivery and returns" else "Delivery and warehouse"
         FulfillmentPage.Delivery -> if (manager) "Correct delivery" else "Record delivery"
         FulfillmentPage.Returns -> "Record customer return"
         FulfillmentPage.Receipt -> "Warehouse reconciliation"
@@ -67,7 +67,7 @@ private val conditions = listOf("Sellable", "Damaged", "Expired")
                 val done = { nav.popBackStack(); Unit }
                 when (page) {
                     FulfillmentPage.Overview ->
-                        FulfillmentOverview(api, nav, id, result, manager, driver) { reload++ }
+                        FulfillmentOverview(api, nav, id, own, result, manager, driver) { reload++ }
                     FulfillmentPage.Delivery -> if (stop != null && (manager || driver)) {
                         DeliveryForm(api, id, result, stop, manager,
                             active && (manager && stop.confirmed || driver && onVehicle && !stop.confirmed),
@@ -86,10 +86,10 @@ private val conditions = listOf("Sellable", "Damaged", "Expired")
 }
 
 @Composable private fun FulfillmentOverview(
-    api: Api, nav: NavHostController, id: String, work: Fulfillment, manager: Boolean, driver: Boolean,
+    api: Api, nav: NavHostController, id: String, own: Boolean, work: Fulfillment, manager: Boolean, driver: Boolean,
     refresh: () -> Unit
 ) {
-    val route = "allocation/$id/fulfillment"
+    val route = "${allocationDetailRoute(id, own)}/fulfillment"
     val active = work.status == "Assigned" && work.trackingEnabled
     val onVehicle = active && work.readyForWarehouseAt == null
     if (!work.trackingEnabled) {

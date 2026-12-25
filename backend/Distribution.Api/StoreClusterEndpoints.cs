@@ -100,20 +100,11 @@ public static class StoreClusterEndpoints
         Api.Check(!await db.StoreClusters.AnyAsync(c=>c.IsActive && c.Id!=cluster.Id && c.NormalizedName==normalized),
             "That cluster name is already in use.",409,"cluster_name_taken");
         Api.Validate(("defaultExecutiveId",input.DefaultExecutiveId is null ||
-            await ActiveExecutives(db).AnyAsync(u=>u.Id==input.DefaultExecutiveId),"Choose an active delivery executive."));
+            await db.DeliveryAssignees().AnyAsync(u=>u.Id==input.DefaultExecutiveId),"Choose an active delivery assignee."));
         cluster.Name=name;
         cluster.NormalizedName=normalized;
         cluster.DefaultExecutiveId=input.DefaultExecutiveId;
     }
-
-    private static IQueryable<AppUser> ActiveExecutives(DistributionDb db) =>
-        (from user in db.Users
-         join membership in db.UserRoles on user.Id equals membership.UserId
-         join role in db.Roles on membership.RoleId equals role.Id
-         join grant in db.RolePermissions on role.Id equals grant.RoleId
-         join permission in db.Permissions on grant.PermissionId equals permission.Id
-         where user.IsActive && role.Name=="DeliveryExecutive" && permission.Code==Permissions.AllocationsReadOwn
-         select user).AsNoTracking();
 
     private static async Task<IResult> Archive(Guid id, ClaimsPrincipal user, DistributionDb db)
     {
@@ -177,7 +168,8 @@ public static class StoreClusterEndpoints
         Api.Check(cluster!=null,"This cluster is unavailable.",404);
         Api.Check(!dispatchPointId.HasValue||cluster!.DispatchPointId==dispatchPointId,
             "This cluster no longer belongs to the selected dispatch point. Refresh and review the selection.",409,"dispatch_cluster_changed");
-        var preferred=await ActiveExecutives(db).Where(u=>u.Id==cluster!.DefaultExecutiveId).Select(u=>(Guid?)u.Id).SingleOrDefaultAsync();
+        var preferred=await db.DeliveryAssignees().Where(u=>u.Id==cluster!.DefaultExecutiveId)
+            .Select(u=>(Guid?)u.Id).SingleOrDefaultAsync();
         var stores=await db.Stores.AsNoTracking().Include(s=>s.Cluster).ThenInclude(c=>c!.DispatchPoint).Where(s=>s.ClusterId==id && s.IsActive)
             .OrderBy(s=>s.Name).ThenBy(s=>s.Id).ToListAsync();
         await tx.CommitAsync();
